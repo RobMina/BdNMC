@@ -81,8 +81,8 @@ def test_channel_zero_is_the_card_with_that_channel_alone(three, tmp_path):
     c, a = res["candidates"], alone["candidates"]
     sel = c["channel"] == 0
     assert alone["n_hits"] == res["channels"][0]["n_hits"] > 0
-    for k in a:
-        assert np.array_equal(c[k][sel], a[k]), k  # channel 0's blocks are 0..: the global block equals its own
+    for k in a:  # channel 0's blocks are 0..: the global block equals its own. NaN rows (zero probability) compare equal
+        np.testing.assert_array_equal(c[k][sel], a[k], err_msg=k)
     # the one-channel result keeps its shape: no channel column, no filled-in keys
     assert "channel" not in a and "origin" not in a and len(alone["channels"]) == 1
 
@@ -111,7 +111,7 @@ def test_device_event_path_matches_the_host_path(three, weighted):
         r2, e2 = output.accepted_events(ev)
         assert (e2 == event).all()
         for k in host["candidates"]:
-            assert np.array_equal(np.asarray(ev["candidates"][k])[r2], host["candidates"][k][rows]), k
+            np.testing.assert_array_equal(np.asarray(ev["candidates"][k])[r2], host["candidates"][k][rows], err_msg=k)
 
 
 def test_shards_across_a_channel_boundary_merge_exactly(three):
@@ -145,33 +145,37 @@ def test_batch_does_not_change_a_multichannel_run(three):
     _same(pipeline.candidates(card, N, seed=7, batch=3)["candidates"], ref["candidates"])
 
 
-def test_a_closed_channel_is_left_out_of_a_multichannel_card(tmp_path):
-    # m_V = 0.21 GeV is above m_pi0: pi0 is closed, eta and brem are open
-    keys = {"dark_matter_mass": 0.07, "dark_photon_mass": 0.21}
-    card = _card(tmp_path, "closed", ["pi0", ETA, BREM], **keys)
+def test_a_closed_eta_channel_is_left_out_of_a_multichannel_card(tmp_path):
+    # 2 m_chi = 0.6 GeV > m_eta: eta's branching ratio is 0 (stock goes on with Vnum 0); brem (m_V 0.9) is open
+    keys = {"dark_matter_mass": 0.3, "dark_photon_mass": 0.9}
+    card = _card(tmp_path, "closed", [ETA, BREM], **keys)
     closed = []
     _, _, chans = pipeline.setup(cardmod.parse_card(card), closed=closed)
-    assert closed == ["pi0_decay"] and [ch.name for ch in chans] == ["eta_decay", "Dark_Bremsstrahlung"]
+    assert closed == ["eta_decay"] and [ch.name for ch in chans] == ["Dark_Bremsstrahlung"]
     res = pipeline.candidates(card, rng.BLOCK, seed=3)
-    assert res["closed_channels"] == ["pi0_decay"] and len(res["channels"]) == 2
+    assert res["closed_channels"] == ["eta_decay"] and len(res["channels"]) == 1 and res["trials"] == rng.BLOCK
     with pytest.raises(pipeline.ClosedChannel):  # alone, the closed channel is refused as before
-        pipeline.setup(cardmod.parse_card(_card(tmp_path, "pi0_closed", ["pi0"], **keys)))
+        pipeline.setup(cardmod.parse_card(_card(tmp_path, "eta_closed", [ETA], **keys)))
+
+
+def test_a_closed_pi0_channel_stops_the_run_as_in_stock(tmp_path):
+    # stock's pion_decay_gen throws for 2 m_chi > m_pi0, also when other channels are open
+    card = _card(tmp_path, "pi0_closed", ["pi0", ETA], dark_matter_mass=0.07, dark_photon_mass=0.21)
+    with pytest.raises(ValueError, match="pi0_decay forbidden"):
+        pipeline.setup(cardmod.parse_card(card))
 
 
 def test_text_output_has_each_channels_parent_and_summary_line(three, tmp_path):
     card, res = three
     out = pipeline.finish(res)
     n = output.write_text(out, tmp_path / "ev.txt", tmp_path / "sum.txt", run="multi")
-    text = (tmp_path / "ev.txt").read_text()
+    lines = (tmp_path / "ev.txt").read_text().splitlines()
     assert n > 0
-    events = text.split("endevent")
-    acc = output.accepted_events(out)[0]
-    chans = out["candidates"]["channel"][acc]
-    for i, first in ((0, "pion "), (1, "eta ")):
-        if (chans == i).any():
-            assert any(ev.split("\n", 2)[1].startswith(first) for ev in events), first
-    if (chans == 2).any():  # brem events start with the V
-        assert any(ev.split("\n", 2)[1].startswith("V ") for ev in events)
+    # the first particle of each event: pion, eta, or V for brem; in channel order, as the events are written
+    first = [lines[i + 1].split()[0] for i, ln in enumerate(lines) if ln.startswith("event ")]
+    acc, event = output.accepted_events(out)
+    chans = out["candidates"]["channel"][acc][np.r_[True, event[1:] != event[:-1]]]
+    assert first == [("pion", "eta", "V")[i] for i in chans]
     lines = (tmp_path / "sum.txt").read_text().splitlines()
     assert [ln.split()[0] for ln in lines] == ["Run", "pi0_decay", "eta_decay", "Dark_Bremsstrahlung", "Total"]
     per = [float(ln.split()[5]) for ln in lines[1:4]]

@@ -4,8 +4,10 @@ Base cards (cards/<base>.dat): the pi0 base card with the eta and proton-brem ch
 base cards appended, so every channel keeps the parent distribution it was validated with alone:
 - mb_multi_m005: pi0_sanfordwang pi0 + k0_sanfordwang eta + proton brem (zmin 0.3, zmax 0.7, ptmax 0.2), sphere;
 - he_multi_cuboid_m005: bmpt pi0 + bpmt_k0 eta + proton brem (zmin 0.1, zmax 0.9, ptmax 1.0), cuboid.
-Reference points: each base at m_chi 1, 5, 20, 45 MeV (m_V 0.1 GeV), and a "closed" point at m_V 0.21 GeV, m_chi
-70 MeV, where pi0 -> gamma V is closed (2 m_chi > m_pi0: stock gives it Vnum 0) and eta and brem stay open.
+Reference points: each base at m_chi 1, 5, 20, 45 MeV (m_V 0.1 GeV), and a "closed" point per base with the eta
+and brem blocks only, at m_chi 0.3 GeV and m_V 0.9 GeV: eta -> gamma V is closed (2 m_chi > m_eta; stock's
+eta_decay_gen gives it branching ratio 0, so Vnum 0, and goes on) and brem stays open. (A closed pi0 cannot be a
+point: stock's pion_decay_gen throws for 2 m_chi > m_pi0 and the run stops.)
 Per point: cards/ref_s/<point>_p<kk>.dat, the unweighted reference split into parts (samplesize and max_trials
 split evenly; stock_array_uva.sh runs one per core), and cards/ref_w/<point>_r<k>.dat, weighted replicas
 (output_mode summary). Seeds are numbered from SEED0 and must not repeat any seed under cards/.
@@ -24,10 +26,10 @@ BASES = {  # base -> (pi0 card, eta card, brem card)
     "mb_multi_m005": ("mb_pi0_m005", "mb_eta_m005", "mb_brem_m005"),
     "he_multi_cuboid_m005": ("he_pi0_cuboid_m005", "he_eta_cuboid_m005", "he_brem_cuboid_m005"),
 }
-# point -> (base, m_chi GeV, m_V GeV)
-POINTS = {f"{b.rsplit('_m', 1)[0]}_m{mev:03d}": (b, mev / 1000, 0.1) for b in BASES for mev in (1, 5, 20, 45)}
-POINTS |= {"mb_multi_closed_m070": ("mb_multi_m005", 0.07, 0.21),
-           "he_multi_closed_cuboid_m070": ("he_multi_cuboid_m005", 0.07, 0.21)}
+# point -> (base, m_chi GeV, m_V GeV, with the pi0 block)
+POINTS = {f"{b.rsplit('_m', 1)[0]}_m{mev:03d}": (b, mev / 1000, 0.1, True) for b in BASES for mev in (1, 5, 20, 45)}
+POINTS |= {"mb_multi_closed_m300": ("mb_multi_m005", 0.3, 0.9, False),
+           "he_multi_closed_cuboid_m300": ("he_multi_cuboid_m005", 0.3, 0.9, False)}
 # per base: unweighted (samplesize, max_trials, parts) and weighted (total trials, replicas); sized from the port's
 # accepted-per-trial rates so each part and replica takes about 10 min on one UVA standard core (container build)
 SIZES = {
@@ -73,9 +75,13 @@ def main():
             raise ValueError(f"seed {seed} already used by {taken[seed]}")
         return seed
 
-    for point, (base, m_chi, m_v) in POINTS.items():
+    for point, (base, m_chi, m_v, with_pi0) in POINTS.items():
         lines = set_key(set_key(out[CARDS / f"{base}.dat"], "dark_matter_mass", f"{m_chi:g}"),
                         "dark_photon_mass", f"{m_v:g}")
+        if not with_pi0:
+            pi0 = channel_block((CARDS / f"{BASES[base][0]}.dat").read_text().splitlines())
+            i = lines.index(pi0[0])
+            lines = lines[:i] + lines[i + len(pi0):]
         samplesize, max_trials, parts = SIZES[base]["unweighted"]
         for k in range(parts):
             card = set_key(lines, "seed", next_seed())

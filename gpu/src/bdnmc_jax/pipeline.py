@@ -69,14 +69,18 @@ MESONS = {"pi0_decay": (MASS_PION_NEUTRAL, branching.pi0_channel, ("pi0_sanfordw
 
 
 class ClosedChannel(NotImplementedError):
-    """A production channel with no events at the card's masses (2 m_chi above the meson or V mass)."""
+    """A production channel whose branching ratio is 0 at the card's masses (eta_decay with 2 m_chi > m_eta: stock's
+    eta_decay_gen sets it to 0 and goes on). A closed pi0_decay is a ValueError instead: stock's pion_decay_gen
+    throws and the run stops. A brem channel with 2 m_chi >= m_V is refused (NotImplementedError): stock keeps its
+    Vnum and cannot decay the V."""
 
 
 def setup(card, parent_sampler="stock", closed=None):
     """Build the detector, signal model and channels from a card; refuse what is not ported. `parent_sampler`:
     "stock" (stock's proposal against one bar) or "envelope" (the same law, piecewise bound; parents.Envelope).
-    In a card with several channels, a closed one has Vnum 0 and is left out (stock never selects it); its
-    production_channel name is appended to `closed` if given. A card whose only channel is closed is refused."""
+    In a card with several channels, a closed one (ClosedChannel) has Vnum 0 and is left out (stock never selects
+    it); its production_channel name is appended to `closed` if given. A card whose only channel is closed is
+    refused."""
     det_sc = _detector_and_signal(card, parent_sampler)
     multi = len(card.channels) > 1
     chans = []
@@ -181,7 +185,7 @@ def _brem_channel(card, ch, parent_sampler):
     With parent_sampler "envelope" the dist is a brem.BremEnvelope and `fmax` holds its per-mass tables (traced
     arrays of a fixed shape, so a new m_V does not recompile)."""
     if 2 * card.mass_dm >= card.mass_v:
-        raise ClosedChannel("V -> chi chi is closed (2 m_chi >= m_V)")
+        raise NotImplementedError("V -> chi chi is closed (2 m_chi >= m_V)")
     dist = brem.ProtonBrem(card.beam_energy, ch.zmin, ch.zmax, ch.ptmin, ch.ptmax)
     dist.check()
     vnum = dist.v_prod_rate(card.epsilon, card.mass_v) * card.pot
