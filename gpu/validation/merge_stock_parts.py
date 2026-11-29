@@ -3,7 +3,7 @@
 Per point of cards/ref_s/MANIFEST.json, every part must have finished (phase0/out/<part stem>/<tag>/log.txt with the
 signal-event line and an events.dat); the parts' extract_stock.py arrays are concatenated in part order, with a "part"
 array giving each electron's part, into <out-dir>/<point>.npz. V1 combines the parts' logs in compare_v.py.
-Usage: merge_stock_parts.py [--tag O2_uva] [--out-dir validation/out/stock] [--points point ...]
+Usage: merge_stock_parts.py [--tag O2_uva] [--out-dir validation/out/stock] [--points point ...] [--manifest path]
 """
 import argparse
 from collections import defaultdict
@@ -25,10 +25,13 @@ def main():
     ap.add_argument("--tag", default="O2_uva", help="run directory name under phase0/out/<stem>/")
     ap.add_argument("--out-dir", type=Path, default=ROOT / "validation" / "out" / "stock")
     ap.add_argument("--points", nargs="+")
+    ap.add_argument("--manifest", type=Path, default=ROOT / "phase0" / "cards" / "ref_s" / "MANIFEST.json",
+                    help="parts manifest (make_multichannel_cards.py writes cards/MANIFEST_multichannel.json)")
     args = ap.parse_args()
     parts = defaultdict(list)
-    for m in json.loads((ROOT / "phase0" / "cards" / "ref_s" / "MANIFEST.json").read_text()):
-        parts[m["point"]].append(m)
+    for m in json.loads(args.manifest.read_text()):
+        if "part" in m:  # a manifest may list weighted replicas too
+            parts[m["point"]].append(m)
     points = args.points or list(parts)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for point in points:
