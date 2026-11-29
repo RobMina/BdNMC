@@ -1,10 +1,15 @@
-"""Meson-decay pipeline for one channel: parent -> decay -> detector -> scatter probability -> recoil electron.
+"""The pipeline: parent -> decay -> detector -> scatter probability -> recoil electron, per production channel.
 
-Option A of the plan (D3): stock's physics and samplers, batched. Two deviations from stock's event loop, both
-needed for batching and both removing an order dependence:
+Option A of the plan (D3): stock's physics and samplers, batched. Three deviations from stock's event loop, all
+needed for batching and all removing an order dependence or a source of noise:
 - unweighting is done in two passes, against the maximum scatter probability of the whole run, not a running
   maximum (so the unweighted `se` here is unbiased; stock's is biased high, see gpu-bdnmc-plan.md);
-- the trial count is fixed (stock stops at `samplesize` events or `max_trials`).
+- the trial count is fixed (stock stops at `samplesize` events or `max_trials`);
+- a card with several production channels splits its trials among them in proportion to their Vnum (stratified;
+  `allocate`), where stock picks a channel at random for each trial with the same probabilities
+  (BdNMC_Session.cpp, run loop). The expectation is the same, without the multinomial noise. Each channel is then
+  scaled by Vnum_i / n_i and accepted against the one maximum of the whole run, as stock shares one signal
+  generator and pMax across channels; the events are in channel order, then block and trial order.
 
 Pass 1 (`block`, jitted) handles BLOCK trials and keeps only the DM that reach the detector ("candidates"), with
 their recoil electron, interaction point and acceptance uniform already drawn. Pass 2 (`run`) takes the global
@@ -63,9 +68,32 @@ MESONS = {"pi0_decay": (MASS_PION_NEUTRAL, branching.pi0_channel, ("pi0_sanfordw
           "eta_decay": (MASS_ETA, branching.eta_channel, ("k0_sanfordwang", "bpmt_k0"))}
 
 
-def setup(card, parent_sampler="stock"):
+class ClosedChannel(NotImplementedError):
+    """A production channel with no events at the card's masses (2 m_chi above the meson or V mass)."""
+
+
+def setup(card, parent_sampler="stock", closed=None):
     """Build the detector, signal model and channels from a card; refuse what is not ported. `parent_sampler`:
-    "stock" (stock's proposal against one bar) or "envelope" (the same law, piecewise bound; parents.Envelope)."""
+    "stock" (stock's proposal against one bar) or "envelope" (the same law, piecewise bound; parents.Envelope).
+    In a card with several channels, a closed one has Vnum 0 and is left out (stock never selects it); its
+    production_channel name is appended to `closed` if given. A card whose only channel is closed is refused."""
+    det_sc = _detector_and_signal(card, parent_sampler)
+    multi = len(card.channels) > 1
+    chans = []
+    for ch in card.channels:
+        try:
+            chans.append(_channel(card, ch, parent_sampler))
+        except ClosedChannel:
+            if not multi:
+                raise
+            if closed is not None:
+                closed.append(ch.production_channel)
+    if not chans:
+        raise ClosedChannel("every production channel is closed at these masses")
+    return det_sc + (chans,)
+
+
+def _detector_and_signal(card, parent_sampler):
     if parent_sampler not in PARENT_SAMPLERS:
         raise ValueError(f"parent_sampler {parent_sampler!r} not in {PARENT_SAMPLERS}")
     if card.model not in ("Dark_Photon", "Dark_Photon_DM"):
@@ -78,50 +106,62 @@ def setup(card, parent_sampler="stock"):
     sc = electron.ElectronScatter(card.mass_dm, card.mass_v, card.epsilon, card.alpha_d,
                                   card.min_scatter_energy, card.max_scatter_energy,
                                   card.min_scatter_angle, card.max_scatter_angle)
-    chans = []
-    for ch in card.channels:
-        if ch.dist_mods:
-            raise NotImplementedError(f"dist_mods {ch.dist_mods}")
-        if ch.production_channel in ("V_decay", "Brem_V") and ch.production_distribution == "proton_brem":
-            chans.append(_brem_channel(card, ch, parent_sampler))
-            continue
-        if ch.production_channel not in MESONS:
-            raise NotImplementedError(f"channel {ch.production_channel} with {ch.production_distribution}")
-        m_meson, channel_br, dists = MESONS[ch.production_channel]
-        if ch.production_distribution not in dists + ("particle_list",):
-            raise NotImplementedError(f"{ch.production_channel} with {ch.production_distribution}")
-        br, off = channel_br(card.mass_v, card.mass_dm, card.epsilon, card.alpha_d)
-        if br <= 0:
-            raise NotImplementedError(f"{ch.production_channel} closed (2 m_chi > meson mass)")
-        dec = {}
-        if not branching.uses_on_shell_decay(off, card.mass_v, card.mass_dm, m_meson):
-            osh = offshell.OffShell("pi0" if ch.production_channel == "pi0_decay" else "eta")
-            mvg = offshell.mv_gamma(card.mass_v, card.mass_dm, card.epsilon, card.alpha_d)
-            dec = {"offshell": osh, "decay_fmax": osh.find_fmax(card.mass_v, card.mass_dm, mvg), "mv_gamma": mvg}
-        vnum = br * card.pot * ch.meson_per_pi0 * card.pi0_per_pot  # Kinetic_Mixing.cpp:141
-        if ch.production_distribution == "particle_list":
-            chans.append(_list_channel(ch, parent_sampler, m_meson, vnum, card, dec))
-            continue
-        if ch.production_distribution in ("pi0_sanfordwang", "k0_sanfordwang"):
-            if "sanfordwang_file" in ch.raw or "distribution_parameter_file" in ch.raw:
-                raise NotImplementedError("Sanford-Wang parameter file")
-            dist = parents.SanfordWang() if ch.production_distribution == "pi0_sanfordwang" else parents.SanfordWang.k0()
-            fmax = dist.fmax
-        elif ch.production_distribution in ("bmpt", "bpmt_k0"):
-            if ch.max_meson_momentum > 0:
-                raise NotImplementedError("max_meson_momentum")
-            dist = parents.BMPT(card.beam_energy, card.target_mass_number,
-                                choice="pi0" if ch.production_distribution == "bmpt" else "k0")
-            fmax = dist.find_fmax()
-        else:
-            raise NotImplementedError(f"distribution {ch.production_distribution}")
-        if parent_sampler == "envelope":
-            dist, fmax = _envelope(dist), 1.0
-        chans.append(Channel(ch.production_channel, m_meson, dist, float(fmax), vnum,
-                             card.mass_v, card.mass_dm, **dec))
-    if len(chans) != 1:
-        raise NotImplementedError("exactly one production channel for now")
-    return det, sc, chans
+    return det, sc
+
+
+def _channel(card, ch, parent_sampler):
+    """One production-channel block of the card as a Channel; refuses what is not ported."""
+    if ch.dist_mods:
+        raise NotImplementedError(f"dist_mods {ch.dist_mods}")
+    if ch.production_channel in ("V_decay", "Brem_V") and ch.production_distribution == "proton_brem":
+        return _brem_channel(card, ch, parent_sampler)
+    if ch.production_channel not in MESONS:
+        raise NotImplementedError(f"channel {ch.production_channel} with {ch.production_distribution}")
+    m_meson, channel_br, dists = MESONS[ch.production_channel]
+    if ch.production_distribution not in dists + ("particle_list",):
+        raise NotImplementedError(f"{ch.production_channel} with {ch.production_distribution}")
+    br, off = channel_br(card.mass_v, card.mass_dm, card.epsilon, card.alpha_d)
+    if br <= 0:
+        raise ClosedChannel(f"{ch.production_channel} closed (2 m_chi > meson mass)")
+    dec = {}
+    if not branching.uses_on_shell_decay(off, card.mass_v, card.mass_dm, m_meson):
+        osh = offshell.OffShell("pi0" if ch.production_channel == "pi0_decay" else "eta")
+        mvg = offshell.mv_gamma(card.mass_v, card.mass_dm, card.epsilon, card.alpha_d)
+        dec = {"offshell": osh, "decay_fmax": osh.find_fmax(card.mass_v, card.mass_dm, mvg), "mv_gamma": mvg}
+    vnum = br * card.pot * ch.meson_per_pi0 * card.pi0_per_pot  # Kinetic_Mixing.cpp:141
+    if ch.production_distribution == "particle_list":
+        return _list_channel(ch, parent_sampler, m_meson, vnum, card, dec)
+    if ch.production_distribution in ("pi0_sanfordwang", "k0_sanfordwang"):
+        if "sanfordwang_file" in ch.raw or "distribution_parameter_file" in ch.raw:
+            raise NotImplementedError("Sanford-Wang parameter file")
+        dist = parents.SanfordWang() if ch.production_distribution == "pi0_sanfordwang" else parents.SanfordWang.k0()
+        fmax = dist.fmax
+    elif ch.production_distribution in ("bmpt", "bpmt_k0"):
+        if ch.max_meson_momentum > 0:
+            raise NotImplementedError("max_meson_momentum")
+        dist = parents.BMPT(card.beam_energy, card.target_mass_number,
+                            choice="pi0" if ch.production_distribution == "bmpt" else "k0")
+        fmax = dist.find_fmax()
+    else:
+        raise NotImplementedError(f"distribution {ch.production_distribution}")
+    if parent_sampler == "envelope":
+        dist, fmax = _envelope(dist), 1.0
+    return Channel(ch.production_channel, m_meson, dist, float(fmax), vnum, card.mass_v, card.mass_dm, **dec)
+
+
+def allocate(n_trials, vnums):
+    """Trials per channel in proportion to Vnum, summing to n_trials (largest remainder; ties to the earlier
+    channel). One channel gets every trial."""
+    total = sum(vnums)
+    if len(vnums) == 1:
+        return [n_trials]
+    if total <= 0:
+        raise ValueError("no channel has a positive Vnum")
+    exact = [n_trials * v / total for v in vnums]
+    n = [int(e) for e in exact]
+    for i in sorted(range(len(n)), key=lambda i: (n[i] - exact[i], i))[:n_trials - sum(n)]:
+        n[i] += 1
+    return n
 
 
 def _list_channel(ch, parent_sampler, m_meson, vnum, card, dec):
@@ -141,7 +181,7 @@ def _brem_channel(card, ch, parent_sampler):
     With parent_sampler "envelope" the dist is a brem.BremEnvelope and `fmax` holds its per-mass tables (traced
     arrays of a fixed shape, so a new m_V does not recompile)."""
     if 2 * card.mass_dm >= card.mass_v:
-        raise NotImplementedError("V -> chi chi is closed (2 m_chi >= m_V)")
+        raise ClosedChannel("V -> chi chi is closed (2 m_chi >= m_V)")
     dist = brem.ProtonBrem(card.beam_energy, ch.zmin, ch.zmax, ch.ptmin, ch.ptmax)
     dist.check()
     vnum = dist.v_prod_rate(card.epsilon, card.mass_v) * card.pot
@@ -277,33 +317,67 @@ def blocks_batch(det, sc, ch, e_density, seed, chan_index, block_indices, n_vali
 
 
 CANDIDATE_KEYS = ("block", "trial", "slot", "prob", "u_acc", "ang_ok", "dm", "electron", "recoil_dm", "vertex",
-                  "parent", "mediator", "L", "crossing", "origin", "med_mass")  # origin: particle_list channels;
-# med_mass: off-shell decays only
+                  "parent", "mediator", "L", "crossing", "origin", "med_mass", "channel")
+# origin: particle_list channels; med_mass: off-shell decays; channel: cards with several channels, where every
+# channel's rows carry all of these keys (_uniform)
 
 
 CHECK_KEYS = ("count", "parent_info", "prob_sum", "recoil_ok", "e_ok")  # per block; copied to the host every batch
 
 
+def _plan(n_trials, chans):
+    """The run's blocks, channel after channel: (channel index, the channel's own block index, valid trials). A
+    block's random numbers depend on (seed, channel, its own block index), so a one-channel run is unchanged."""
+    plan = []
+    for c, n in enumerate(allocate(n_trials, [ch.vnum for ch in chans])):
+        plan += [(c, b, min(rng.BLOCK, n - b * rng.BLOCK)) for b in range(-(-n // rng.BLOCK))]
+    return plan
+
+
+def _uniform(dev, ch, c, m_v):
+    """A multi-channel batch's device rows with the keys every channel has: its channel index, the parent origin
+    (zero unless a particle_list gives it) and the V mass (m_V unless the decay is off-shell)."""
+    prob = dev["prob"]
+    out = dict(dev) | {"channel": jnp.full(prob.shape, c, jnp.int32)}
+    if "origin" not in out:
+        out["origin"] = jnp.zeros(prob.shape + (4,), prob.dtype)
+    if "med_mass" not in out:
+        out["med_mass"] = jnp.full(prob.shape, m_v, prob.dtype)
+    return out
+
+
 def _pass1(card_path, n_trials, seed, blocks, batch, cap, parent_sampler, host_keys, stats):
-    """Pass 1 batch by batch, the next batch dispatched before the current one is copied and checked. Returns
-    (card, seed, channel, blocks, generator); the generator yields (chunk, cap used, host dict, valid-row mask,
-    device dict) per batch and adds prob_sum, n_hits, over_bar and cap to `stats`. The host dict holds the check
-    fields and `host_keys` (None: every key) for the batch's real blocks."""
+    """Pass 1 batch by batch (each batch one channel's blocks), the next batch dispatched before the current one is
+    copied and checked. `blocks` is a range of the run's global blocks (`_plan`). Returns (run, generator): run
+    holds card, seed, chans, plan, blocks and closed (channels left out); the generator yields (chunk of global
+    blocks, cap used, host dict, valid-row mask, device dict, channel index) per batch and adds prob_sum, n_hits,
+    over_bar and cap to `stats`, also per channel. The host dict holds the check fields and `host_keys` (None:
+    every key) for the batch's real blocks."""
     card = cardmod.parse_card(card_path)
     seed = card.seed if seed is None else seed
-    det, sc, (ch,) = setup(card, parent_sampler)
-    nblocks = -(-n_trials // rng.BLOCK)
-    blocks = range(nblocks) if blocks is None else blocks
-    if blocks.start < 0 or blocks.stop > nblocks:
-        raise ValueError(f"blocks {blocks} outside 0..{nblocks}")
-    chunks = [list(blocks[i:i + batch]) for i in range(0, len(blocks), batch)]
-    stats |= {"prob_sum": 0.0, "n_hits": 0, "over_bar": 0, "cap": cap}
+    closed = []
+    det, sc, chans = setup(card, parent_sampler, closed)
+    plan = _plan(n_trials, chans)
+    blocks = range(len(plan)) if blocks is None else blocks
+    if blocks.start < 0 or blocks.stop > len(plan):
+        raise ValueError(f"blocks {blocks} outside 0..{len(plan)}")
+    multi = len(chans) > 1
+    chunks = []
+    for c in range(len(chans)):
+        mine = [g for g in blocks if plan[g][0] == c]
+        chunks += [mine[i:i + batch] for i in range(0, len(mine), batch)]
+    stats |= {"prob_sum": 0.0, "n_hits": 0, "over_bar": 0, "cap": cap,
+              "channels": [{"prob_sum": 0.0, "n_hits": 0, "over_bar": 0} for _ in chans]}
+    run = {"card": card, "seed": seed, "chans": chans, "plan": plan, "blocks": blocks, "closed": closed}
 
     def launch(chunk, cap):
         # Pad a short last batch with n_valid = 0 blocks (no hits) so the batch shape, and the compile, stay fixed.
-        bi = chunk + [chunk[-1]] * (batch - len(chunk))
-        nv = [min(rng.BLOCK, n_trials - b * rng.BLOCK) for b in chunk] + [0] * (batch - len(chunk))
-        return blocks_batch(det, sc, ch, card.e_density, seed, 0, jnp.asarray(bi), jnp.asarray(nv), cap)
+        c = plan[chunk[0]][0]
+        bi = [plan[g][1] for g in chunk]
+        nv = [plan[g][2] for g in chunk]
+        bi, nv = bi + [bi[-1]] * (batch - len(chunk)), nv + [0] * (batch - len(chunk))
+        dev = blocks_batch(det, sc, chans[c], card.e_density, seed, c, jnp.asarray(bi), jnp.asarray(nv), cap)
+        return _uniform(dev, chans[c], c, card.mass_v) if multi else dev
 
     def gen():
         # The next batch is dispatched from a worker thread: the samplers' data-dependent loops make a dispatch wait
@@ -331,14 +405,20 @@ def _pass1(card_path, n_trials, seed, blocks, batch, cap, parent_sampler, host_k
                     pending = pool.submit(launch, chunks[i + 1], cap)
             keys = CHECK_KEYS + (CANDIDATE_KEYS if host_keys is None else host_keys)
             nb = len(chunk)
+            c = plan[chunk[0]][0]
             out = jax.tree.map(lambda x: x[:nb], jax.device_get({k: dev[k] for k in keys if k in dev}))
-            rows = _check_batch(ch, chunk, out, used_cap)
+            rows = _check_batch(chans[c], chunk, out, used_cap)
+            per = stats["channels"][c]
             for s in out["prob_sum"]:
                 stats["prob_sum"] += float(s)  # block by block in block order, so the sum does not depend on the batch
-            stats["n_hits"] += int(out["count"].sum())
-            stats["over_bar"] += int(out["parent_info"]["over_bar"].sum())
-            yield chunk, used_cap, out, rows, dev
-    return card, seed, ch, blocks, gen()
+                per["prob_sum"] += float(s)
+            hits, over = int(out["count"].sum()), int(out["parent_info"]["over_bar"].sum())
+            stats["n_hits"] += hits
+            stats["over_bar"] += over
+            per["n_hits"] += hits
+            per["over_bar"] += over
+            yield chunk, used_cap, out, rows, dev, c
+    return run, gen()
 
 
 def _check_batch(ch, chunk, out, cap):
@@ -364,28 +444,41 @@ def _check_batch(ch, chunk, out, cap):
     return rows
 
 
-def _result(card_path, card, seed, ch, blocks, n_trials, batch, parent_sampler, stats, cat):
-    trials = sum(min(rng.BLOCK, n_trials - b * rng.BLOCK) for b in blocks)
-    return {"card": str(card_path), "seed": seed, "n_trials": n_trials, "blocks": [blocks.start, blocks.stop],
-            "trials": trials, "n_hits": stats["n_hits"], "prob_sum": stats["prob_sum"],
-            "parent_over_bar": stats["over_bar"], "vnum": ch.vnum, "efficiency": card.efficiency, "batch": batch,
-            "cap": stats["cap"], "parent_sampler": parent_sampler, "precision": PRECISION, "candidates": cat}
+def _result(card_path, run, n_trials, batch, parent_sampler, stats, cat):
+    """The run record. `vnum` is the sum over channels (stock's Vnumtot), `trials` the trials of the run's (or the
+    shard's) blocks; `channels` holds each channel's Vnum, trials and pass-1 sums, the normalisation of its rows."""
+    card, chans, plan = run["card"], run["chans"], run["plan"]
+    trials_c = [0] * len(chans)
+    for g in run["blocks"]:
+        trials_c[plan[g][0]] += plan[g][2]
+    channels = [{"production_channel": "V_decay" if ch.kind == "brem" else ch.name, "name": ch.name,
+                 "kind": ch.kind, "vnum": ch.vnum, "trials": t, "n_hits": s["n_hits"], "prob_sum": s["prob_sum"],
+                 "parent_over_bar": s["over_bar"]} for ch, t, s in zip(chans, trials_c, stats["channels"])]
+    return {"card": str(card_path), "seed": run["seed"], "n_trials": n_trials,
+            "blocks": [run["blocks"].start, run["blocks"].stop], "trials": sum(trials_c), "n_hits": stats["n_hits"],
+            "prob_sum": stats["prob_sum"], "parent_over_bar": stats["over_bar"], "vnum": sum(ch.vnum for ch in chans),
+            "efficiency": card.efficiency, "batch": batch, "cap": stats["cap"], "parent_sampler": parent_sampler,
+            "precision": PRECISION, "channels": channels, "closed_channels": run["closed"], "candidates": cat}
+
+
+def _multi(res):
+    return len(res.get("channels", ())) > 1
 
 
 def candidates(card_path, n_trials, seed=None, blocks=None, batch=8, cap=1024, parent_sampler="stock"):
-    """Pass 1 over blocks `blocks` (a range; default all blocks of n_trials), `batch` blocks per device call.
-    Shards over disjoint block ranges combine exactly into the full run, because each block's random numbers
-    depend only on (seed, block). `cap` is the starting number of candidate rows kept per block: a batch with a
-    block above it is rerun with the cap doubled (one recompile), which changes only the padding."""
+    """Pass 1 over blocks `blocks` (a range of the run's global blocks, `_plan`; default all of them), `batch` blocks
+    per device call. Shards over disjoint block ranges combine exactly into the full run, because each block's
+    random numbers depend only on (seed, channel, the channel's block). `cap` is the starting number of candidate
+    rows kept per block: a batch with a block above it is rerun with the cap doubled (one recompile), which changes
+    only the padding. `block` in the candidates is the global block."""
     stats = {}
-    card, seed, ch, blocks, batches = _pass1(card_path, n_trials, seed, blocks, batch, cap, parent_sampler, None,
-                                             stats)
+    run, batches = _pass1(card_path, n_trials, seed, blocks, batch, cap, parent_sampler, None, stats)
     parts = []
-    for chunk, _, out, rows, _ in batches:
+    for chunk, _, out, rows, _, _ in batches:
         parts.append({key: out[key][rows] for key in CANDIDATE_KEYS if key != "block" and key in out}
                      | {"block": np.repeat(np.asarray(chunk), out["count"])})
     cat = {key: np.concatenate([p[key] for p in parts]) for key in CANDIDATE_KEYS if parts and key in parts[0]}
-    return _result(card_path, card, seed, ch, blocks, n_trials, batch, parent_sampler, stats, cat)
+    return _result(card_path, run, n_trials, batch, parent_sampler, stats, cat)
 
 
 def _live(count, nb, cap):
@@ -458,11 +551,13 @@ def events(card_path, n_trials, seed=None, weighted=False, batch=8, cap=1024, pa
         limit = (jax.devices()[0].memory_stats() or {}).get("bytes_limit")
         max_device_bytes = limit // 2 if limit else 8 << 30
     stats = {}
-    card, seed, ch, blocks, batches = _pass1(card_path, n_trials, seed, None, batch, cap, parent_sampler, (), stats)
-    # a brem event's parent is its V, so `parent` repeats `mediator` and is not copied
-    keys = [k for k in CANDIDATE_KEYS if k != "block" and not (k == "parent" and ch.kind == "brem")]
+    run, batches = _pass1(card_path, n_trials, seed, None, batch, cap, parent_sampler, (), stats)
+    chans = run["chans"]
+    # a one-channel brem run's parent is its V, so `parent` repeats `mediator` and is not copied
+    brem_only = len(chans) == 1 and chans[0].kind == "brem"
+    keys = [k for k in CANDIDATE_KEYS if k != "block" and not (k == "parent" and brem_only)]
     kept, resident = [], 0
-    for chunk, used_cap, out, rows, dev in batches:
+    for chunk, used_cap, out, rows, dev, c in batches:
         fields = {k: dev[k] for k in keys if k in dev}
         resident += sum(v.nbytes for v in fields.values())
         if resident > max_device_bytes:
@@ -472,36 +567,56 @@ def events(card_path, n_trials, seed=None, weighted=False, batch=8, cap=1024, pa
             return res | {"events_path": "host"}
         nb = len(chunk)
         kept.append((fields, dev["count"], nb, jnp.asarray(chunk + [chunk[-1]] * (batch - nb)),
-                     _batch_max(dev["prob"], dev["ang_ok"], dev["count"], nb)))
+                     _batch_max(dev["prob"], dev["ang_ok"], dev["count"], nb), c))
     maxes = jax.device_get([k[4] for k in kept])
     pmax = float(max((m for m, _ in maxes), default=0.0))
     # finish()'s weight sum, over the same rows in the same order, so se_weighted is the host path's to the bit
-    wts = [_angle_weights(f["prob"], f["ang_ok"], c, nb, _padded(int(n))) for (f, c, nb, _, _), (_, n) in
+    wts = [_angle_weights(f["prob"], f["ang_ok"], cnt, nb, _padded(int(n))) for (f, cnt, nb, _, _, _), (_, n) in
            zip(kept, maxes)]
     for w in wts:
         w.copy_to_host_async()
-    accs = [_batch_accept(f["prob"], f["u_acc"], f["ang_ok"], c, f["trial"], f["slot"], nb,
-                          jnp.asarray(pmax, f["prob"].dtype), weighted) for f, c, nb, _, _ in kept]
+    accs = [_batch_accept(f["prob"], f["u_acc"], f["ang_ok"], cnt, f["trial"], f["slot"], nb,
+                          jnp.asarray(pmax, f["prob"].dtype), weighted) for f, cnt, nb, _, _, _ in kept]
     counts = jax.device_get([(a[3], a[4]) for a in accs])
-    pending, event0 = [], 0
-    for (f, _, _, bi, _), (flat, acc_s, new, _, _), (n_acc, n_ev) in zip(kept, accs, counts):
+    pending, event0, acc_c = [], 0, [0] * len(chans)
+    for (f, _, _, bi, _, c), (flat, acc_s, new, _, _), (n_acc, n_ev) in zip(kept, accs, counts):
         rows_dev = _gather_accepted(f, flat, acc_s, new, bi, event0, _padded(int(n_acc)))
         for v in rows_dev.values():
             v.copy_to_host_async()  # every copy queued before the first is needed
         pending.append((rows_dev, int(n_acc)))
+        acc_c[c] += int(n_acc)
         event0 += int(n_ev)
+    batch_chan = [k[5] for k in kept]
     del kept, accs
-    w = np.concatenate([np.asarray(x)[:int(n)] for x, (_, n) in zip(wts, maxes)]) if wts else np.zeros(0)
-    weight_sum = float(w.sum(dtype=np.float64))
+    w = [np.asarray(x)[:int(n)] for x, (_, n) in zip(wts, maxes)]
+    weight_c = [float(np.concatenate([x for x, b in zip(w, batch_chan) if b == c] or [np.zeros(0)])
+                      .sum(dtype=np.float64)) for c in range(len(chans))]
     accepted = sum(int(n) for _, n in pending)
-    res = _result(card_path, card, seed, ch, blocks, n_trials, batch, parent_sampler, stats, {})
-    n = res["trials"]  # the expressions of finish(), operation for operation
-    se_w = weight_sum / n * res["vnum"] * res["efficiency"]
-    se = se_w if weighted else accepted / n * res["vnum"] * pmax * res["efficiency"]
+    res = _result(card_path, run, n_trials, batch, parent_sampler, stats, {})
+    se, se_w = _se(res, acc_c, weight_c, pmax, weighted)
     res |= {"pmax": pmax, "se": se, "se_weighted": se_w, "accepted": accepted,
             "accepted_mask": np.ones(accepted, bool), "weighted": weighted, "output_order": True,
-            "events_path": "device", "device_rows": pending, "parent_is_mediator": ch.kind == "brem"}
+            "events_path": "device", "device_rows": pending, "parent_is_mediator": brem_only}
     return res if stream else output.collect(res)
+
+
+def _se(res, accepted_c, weight_c, pmax, weighted):
+    """(se, se_weighted) from each channel's accepted count and weight sum: channel i contributes its count (or
+    weight) / its trials x its Vnum (x pMax unweighted) x efficiency. One channel: the run's expressions as before,
+    operation for operation. Also sets each channel's own `se` and `se_weighted` in res["channels"]."""
+    eff, chs = res["efficiency"], res.get("channels")  # shards saved before channels existed have none
+    if not _multi(res):
+        n = res["trials"]
+        se_w = weight_c[0] / n * res["vnum"] * eff
+        se = se_w if weighted else accepted_c[0] / n * res["vnum"] * pmax * eff
+        if chs:
+            chs[0] |= {"se": float(se), "se_weighted": float(se_w)}
+        return se, se_w
+    for a, w, ch in zip(accepted_c, weight_c, chs):
+        n = ch["trials"]
+        sw = w / n * ch["vnum"] * eff if n else 0.0
+        ch |= {"se_weighted": sw, "se": sw if weighted else (a / n * ch["vnum"] * pmax * eff if n else 0.0)}
+    return sum(ch["se"] for ch in chs), sum(ch["se_weighted"] for ch in chs)
 
 
 def merge(shards):
@@ -518,27 +633,48 @@ def merge(shards):
     order = sorted(range(len(shards)), key=lambda i: shards[i]["blocks"][0])
     keys = [k for k in CANDIDATE_KEYS if all(k in s["candidates"] for s in shards)]  # older shards lack some
     cat = {k: np.concatenate([shards[i]["candidates"][k] for i in order]) for k in keys}
-    return first | {"blocks": blocks, "trials": sum(s["trials"] for s in shards),
-                    "n_hits": sum(s["n_hits"] for s in shards), "prob_sum": sum(s["prob_sum"] for s in shards),
-                    "parent_over_bar": sum(s["parent_over_bar"] for s in shards), "candidates": cat}
+    out = first | {"blocks": blocks, "trials": sum(s["trials"] for s in shards),
+                   "n_hits": sum(s["n_hits"] for s in shards), "prob_sum": sum(s["prob_sum"] for s in shards),
+                   "parent_over_bar": sum(s["parent_over_bar"] for s in shards), "candidates": cat}
+    if all("channels" in s for s in shards):  # older shards have no per-channel record
+        out["channels"] = [ch | {k: sum(s["channels"][i][k] for s in shards)
+                                 for k in ("trials", "n_hits", "prob_sum", "parent_over_bar")}
+                           for i, ch in enumerate(first["channels"])]
+    return out
+
+
+def channel_scale(res, rows=None):
+    """Each candidate row's normalisation, Vnum / trials x efficiency of its channel (`rows`: indices into the
+    candidates; default all). A one-channel run gives one number for every row."""
+    if not _multi(res):
+        return res["vnum"] / res["trials"] * res["efficiency"]
+    chs = res["channels"]
+    per = np.array([ch["vnum"] / ch["trials"] * res["efficiency"] if ch["trials"] else 0.0 for ch in chs])
+    ch_idx = res["candidates"]["channel"]
+    return per[ch_idx if rows is None else ch_idx[rows]]
 
 
 def finish(res, weighted=False):
-    """Pass 2: accept against the run's maximum probability and compute se (unweighted and weighted)."""
-    cat, n = res["candidates"], res["trials"]
+    """Pass 2: accept against the run's maximum probability (over every channel) and compute se (unweighted and
+    weighted)."""
+    cat = res["candidates"]
+    if "channels" in res:
+        res = res | {"channels": [dict(ch) for ch in res["channels"]]}  # _se fills in their se; keep the input as is
     pmax = float(cat["prob"].max()) if len(cat["prob"]) else 0.0
-    weight_sum = float(cat["prob"][cat["ang_ok"]].sum(dtype=np.float64))  # float64 sum also of a float32 run
-    if weighted:
-        accepted = cat["ang_ok"]
-        se = weight_sum / n * res["vnum"] * res["efficiency"]
+    accepted = cat["ang_ok"] if weighted else (cat["prob"] > cat["u_acc"] * pmax) & cat["ang_ok"]
+    if _multi(res):
+        sel = [cat["channel"] == c for c in range(len(res["channels"]))]
+        weight_c = [float(cat["prob"][cat["ang_ok"] & s].sum(dtype=np.float64)) for s in sel]
+        acc_c = [int((accepted & s).sum()) for s in sel]
     else:
-        accepted = (cat["prob"] > cat["u_acc"] * pmax) & cat["ang_ok"]
-        se = accepted.sum() / n * res["vnum"] * pmax * res["efficiency"]
-    return res | {"pmax": pmax, "se": se, "se_weighted": weight_sum / n * res["vnum"] * res["efficiency"],
-                  "accepted": int(accepted.sum()), "accepted_mask": accepted, "weighted": weighted}
+        weight_c = [float(cat["prob"][cat["ang_ok"]].sum(dtype=np.float64))]  # float64 sum also of a float32 run
+        acc_c = [accepted.sum()]
+    se, se_w = _se(res, acc_c, weight_c, pmax, weighted)
+    return res | {"pmax": pmax, "se": se, "se_weighted": se_w, "accepted": int(accepted.sum()),
+                  "accepted_mask": accepted, "weighted": weighted}
 
 
 def run(card_path, n_trials, seed=None, weighted=False, **kw):
-    """Run n_trials trials of the card's single channel (pass 1 and pass 2 in one process); `kw` go to
+    """Run n_trials trials of the card (all its channels; pass 1 and pass 2 in one process); `kw` go to
     `candidates` (batch, cap)."""
     return finish(candidates(card_path, n_trials, seed, **kw), weighted)

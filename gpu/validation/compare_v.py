@@ -69,13 +69,26 @@ def stock_weighted(logs):
 def port_v1(res):
     c, n, scale = res["candidates"], res["trials"], res["vnum"] * res["efficiency"]
     w = np.where(c["ang_ok"], c["prob"], 0.0).astype(np.float64)  # a float32 run's weights summed in float64
-    trial_id = c["block"].astype(np.int64) * rng.BLOCK + c["trial"]
-    _, inv = np.unique(trial_id, return_inverse=True)
+    trial_id = c["block"].astype(np.int64) * rng.BLOCK + c["trial"]  # global block: unique over channels too
+    uniq, inv = np.unique(trial_id, return_inverse=True)
     per_trial = np.bincount(inv, weights=w)
-    var = (per_trial ** 2).sum() - per_trial.sum() ** 2 / n
-    se_w = w.sum() / n * scale
+    if len(res.get("channels", ())) > 1:
+        # stratified: each channel's per-trial variance on its own trials, scaled by its Vnum / trials x efficiency
+        chan = np.zeros(len(uniq), np.int64)
+        chan[inv] = c["channel"]
+        se_w, var_s = 0.0, 0.0
+        for i, ch in enumerate(res["channels"]):
+            if not ch["trials"]:
+                continue
+            x, s = per_trial[chan == i], ch["vnum"] / ch["trials"] * res["efficiency"]
+            se_w += x.sum() * s
+            var_s += ((x ** 2).sum() - x.sum() ** 2 / ch["trials"]) * s * s
+        sigma_w = math.sqrt(var_s)
+    else:
+        var = (per_trial ** 2).sum() - per_trial.sum() ** 2 / n
+        se_w, sigma_w = w.sum() / n * scale, math.sqrt(var) / n * scale
     out = pipeline.finish(res)
-    return {"se_weighted": se_w, "sigma_weighted": math.sqrt(var) / n * scale,
+    return {"se_weighted": se_w, "sigma_weighted": sigma_w,
             "se_unweighted": out["se"], "sigma_unweighted": out["se"] / math.sqrt(max(out["accepted"], 1)),
             "accepted": out["accepted"], "pmax": out["pmax"], "trials": n, "hits": res["n_hits"],
             "parent_over_bar": res["parent_over_bar"]}
@@ -149,8 +162,10 @@ def v2_tests(vs, vp, w, v2c):
 def port_v2_sample(res):
     c = res["candidates"]
     live = c["ang_ok"] & (c["prob"] > 0)
-    return (variables(c["electron"][live], c["dm"][live], c["parent"][live], c["vertex"][live]),
-            c["prob"][live].astype(np.float64))  # histogram sums in float64 also for a float32 run
+    w = c["prob"][live].astype(np.float64)  # histogram sums in float64 also for a float32 run
+    if len(res.get("channels", ())) > 1:
+        w = w * pipeline.channel_scale(res, np.flatnonzero(live))  # rows of different channels, each at its own scale
+    return variables(c["electron"][live], c["dm"][live], c["parent"][live], c["vertex"][live]), w
 
 
 def main():

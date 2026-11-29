@@ -32,6 +32,7 @@ number of signal events in both modes, and the run's card and settings as attrib
 HEPEVT text (`write_hepevt`) is the input of detector simulations' text generators: the recoil electron and recoil
 DM of every accepted DM, in a detector frame the caller gives (experiment integrations supply their own frames).
 """
+import json
 from pathlib import Path
 import time
 
@@ -46,7 +47,23 @@ PARENT = {"pi0_decay": ("pion", MASS_PION_NEUTRAL), "eta_decay": ("eta", MASS_ET
 CHANNEL_NAME = {"V_decay": "Dark_Bremsstrahlung", "Brem_V": "Dark_Bremsstrahlung"}
 FORMAT = "bdnmc-jax-events/1"
 HDF5_KEYS = ("block", "trial", "slot", "prob", "L", "dm", "electron", "recoil_dm", "vertex", "mediator", "parent",
-             "crossing", "origin", "med_mass")  # written per accepted DM, after event and weight
+             "crossing", "origin", "med_mass", "channel")  # written per accepted DM, after event and weight;
+# channel: index into the run's channels (attribute `channels`), cards with several production channels only
+
+
+def _channels(res):
+    """The run's channels (pipeline._result); a result from before they were recorded is the card's one channel."""
+    if res.get("channels"):
+        return res["channels"]
+    ch = cardmod.parse_card(res["card"]).channels[0]
+    return [{"production_channel": ch.production_channel, "vnum": res["vnum"], "trials": res["trials"],
+             "se": res.get("se", 0.0)}]
+
+
+def _channel_scale(res):
+    """Per channel: Vnum / trials x efficiency (pipeline.channel_scale, without the import cycle)."""
+    return np.array([ch["vnum"] / ch["trials"] * res["efficiency"] if ch["trials"] else 0.0
+                     for ch in _channels(res)])
 
 
 def collect(res):
@@ -82,11 +99,18 @@ def accepted_events(res):
 
 def row_weights(res, rows):
     """Weight per accepted DM; the weights sum to the run's predicted signal events (res["se"])."""
-    return _weights(res, res["candidates"]["prob"][rows] if res.get("weighted") else None, len(rows), len(rows))
+    c = res["candidates"]
+    chan = np.asarray(c["channel"])[rows] if "channel" in c else None
+    return _weights(res, np.asarray(c["prob"])[rows] if res.get("weighted") else None, len(rows), len(rows), chan)
 
 
-def _weights(res, prob, n, total):
-    """n weights; unweighted, each is se / total (total: the accepted rows of the whole run)."""
+def _weights(res, prob, n, total, chan=None):
+    """n weights. One channel: weighted, prob / trials x Vnum x efficiency; unweighted, each is se / total (total:
+    the accepted rows of the whole run). Several channels (`chan`, each row's channel index): the row's channel
+    scale, x prob weighted or x pMax unweighted."""
+    if chan is not None and len(_channels(res)) > 1:
+        scale = _channel_scale(res)[chan]
+        return prob * scale if res.get("weighted") else scale * res["pmax"]
     if res.get("weighted"):
         return prob / res["trials"] * res["vnum"] * res["efficiency"]
     return np.full(n, res["se"] / max(total, 1))
@@ -112,9 +136,8 @@ def write_text(res, path, summary_path=None, run=None):
     res = collect(res)
     card = cardmod.parse_card(res["card"])
     run = run or card.keymap.get("run") or str(int(time.time()))
-    chan = card.channels[0]
-    parent = PARENT[chan.production_channel]
-    chan_name = CHANNEL_NAME.get(chan.production_channel, chan.production_channel)
+    chans = _channels(res)
+    parents = [PARENT[ch["production_channel"]] for ch in chans]
     c = res["candidates"]
     rows, event = accepted_events(res)
     zero4 = (0.0, 0.0, 0.0, 0.0)
@@ -131,6 +154,7 @@ def write_text(res, path, summary_path=None, run=None):
             head = f"event {event[i]}" + (f" {_g10(c['prob'][r0])}" if res.get("weighted") else "")
             lines = [head + "\n"]
             o = tuple(c["origin"][r0]) if "origin" in c else zero4
+            parent = parents[int(c["channel"][r0])] if "channel" in c else parents[0]
             if parent is not None:
                 lines.append(_particle(parent[0], c["parent"][r0], parent[1], o, o))
             m_v = c["med_mass"][r0] if "med_mass" in c else card.mass_v  # off-shell: Set_Mass(sqrt(s))
@@ -146,11 +170,15 @@ def write_text(res, path, summary_path=None, run=None):
         f.write(f"\n Summary {_g10(res['se'])} {_model_report(card, '%.10g')} {card.signal_channel} "
                 f"{_g10(card.pot)} {_g10(card.efficiency)} {n_events} \n")
     if summary_path is not None:
+        # stock: one line per channel (its se, its Vnum, the total Vnum), then the total (BdNMC_Session.cpp)
         rep = _model_report(card, "%g")
         with open(summary_path, "a") as f:
             f.write(f"Run {run}\n")
-            f.write(f"{chan_name} {rep} {res['se']:g} {card.signal_channel} {card.pot:g} "
-                    f"{card.efficiency:g} {n_events} {res['vnum']:g} {res['vnum']:g}\n")
+            for ch in chans:
+                name = CHANNEL_NAME.get(ch["production_channel"], ch["production_channel"])
+                se_ch = ch.get("se", res["se"]) if len(chans) > 1 else res["se"]
+                f.write(f"{name} {rep} {se_ch:g} {card.signal_channel} {card.pot:g} "
+                        f"{card.efficiency:g} {n_events} {ch['vnum']:g} {res['vnum']:g}\n")
             f.write(f"Total {rep} {res['se']:g} {card.signal_channel} {card.pot:g} {card.efficiency:g} {n_events} \n")
     return n_events
 
@@ -170,7 +198,7 @@ def write_hdf5(res, path, extra_attrs=None):
                  "efficiency": res["efficiency"], "se": res["se"], "se_weighted": res["se_weighted"],
                  "pmax": res["pmax"], "weighted": bool(res.get("weighted", False)),
                  "parent_sampler": res.get("parent_sampler", "stock"), "precision": res.get("precision", "float64"),
-                 "n_hits": res["n_hits"]}
+                 "n_hits": res["n_hits"], "channels": json.dumps(_channels(res))}
         for k, v in (attrs | (extra_attrs or {})).items():
             f.attrs[k] = v
         g = f.create_group("accepted")
@@ -194,7 +222,7 @@ def _write_streamed(g, res):
     for d, n in chunks:
         part = {k: np.asarray(d[k])[:n] for k in keys}  # waits for these arrays' copies only
         part = {"event": np.asarray(d["event"])[:n].astype(np.int64),
-                "weight": _weights(res, part["prob"], n, n_rows)} | part
+                "weight": _weights(res, part["prob"], n, n_rows, part.get("channel"))} | part
         for k, v in part.items():
             if k not in ds:
                 ds[k] = g.create_dataset(k, (n_rows,) + v.shape[1:], v.dtype)
