@@ -4,9 +4,9 @@ How the JAX port in [`gpu/`](../gpu) is checked against stock BdNMC, and the res
 G1 A100 node) are described in [test-environments.md](test-environments.md); throughput is in
 [gpu-performance.md](gpu-performance.md).
 
-**Status (2026-10-31).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
+**Status (2026-11-30).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
 `DecayDM` and off-shell `DecayDM_Off_Shell`, and proton bremsstrahlung (`V_decay` with `proton_brem`); sphere and
-cuboid detectors; `NCE_electron`.
+cuboid detectors; `NCE_electron`; one or several production channels per card.
 - **pi0, `parent_sampler="stock"`** (the default) passes V0, V1 and V2 on CPU (L1) and on an A100 (G1).
 - **pi0, `parent_sampler="envelope"`** is validated on G1 under a pre-declared repeat rule, after failing V2 once
   (see [below](#the-envelope-sampler)).
@@ -18,6 +18,8 @@ cuboid detectors; `NCE_electron`.
   the same finite list ([below](#particle_list)).
 - **Off-shell pi0 decay** (stock sampler) passes V1 and V2 on G1 at the first attempt ([below](#off-shell-decays)).
   Its V0 entries (pi0 and eta) pass.
+- **Several production channels in one card** (pi0 + eta + brem, and eta + brem with eta closed) pass V1 and V2
+  on G2 at the first attempt, in float64 and in float32 ([below](#several-production-channels), 2026-11-30).
 - **On a V100** (G2, float64, stock sampler) pi0, brem, eta and off-shell pass V1 and V2 again, and `particle_list`
   gives the same V1 pass and parent-only V2 failure ([below](#v1-and-v2-on-a-v100)).
 - **float32** (`BDNMC_JAX_PRECISION=float32`, for GPUs without fast float64), with four float32-safe rewrites, agrees
@@ -435,6 +437,57 @@ Per point, V1:
   burn-ins before the comparison. The secondary comparison is not a pass criterion.
 - **Unit tests** check the off-shell mode choice and `Vnum` against the stock logs, the sampler against its density,
   and the decay kinematics, including stock's x-z-plane V* direction.
+
+### Several production channels
+
+A card with several `production_channel` blocks: the port splits the trials among the channels in proportion to
+their Vnum and scales each by Vnum_i / n_i; stock draws a channel per trial with the same probabilities
+([install-and-quickstart.md](install-and-quickstart.md#what-the-port-accepts)). Both accept against one pMax.
+
+`gpu/validation/v_config_multichannel.json` (written by `phase0/make_multichannel_cards.py`, frozen before the first
+comparison): criteria copied unchanged from `v_config.json`.
+- **Points:** `mb_multi` (Sanford-Wang pi0 + K0 Sanford-Wang eta + proton brem, sphere) and `he_multi_cuboid` (BMPT
+  pi0 + BMPT K0 eta + proton brem, cuboid) at 1, 5, 20, 45 MeV (m_V = 100 MeV), each channel with the parent
+  distribution it was validated with alone; and `mb_multi_closed_m300`, `he_multi_closed_cuboid_m300`: eta + brem at
+  m_chi = 300 MeV, m_V = 900 MeV, where eta is closed (stock: branching ratio 0, so Vnum 0) and the run is brem
+  alone. Trial shares pi0 / eta / brem: 88 / 12 / 0.1 % (`mb`) and 88 / 12 / 0.5 % (`he`); brem gives 11-24 % and
+  3-3.5 % of the signal.
+- **Port runs:** 5e8 trials per `mb` point, 8e7 per `he` point (`V_SET=multichannel`), float64 and float32, on G2
+  (RTX A6000).
+- **References:** split unweighted references (40 parts per `mb` point, 20 per `he`) and 8 weighted replicas per
+  point, on C1 with the container build; 1.00-1.18e6 electrons per point.
+
+| Configuration | Env | Commit | V1: max \|pull\| / mean pull / chi2 p | V2: KS p / min p / max tail pull | Result |
+|---|---|---|---|---|---|
+| float64 | G2 | `0970bd4` (+ `fcc2ba5` top-up) | 1.79 / +0.14 / 0.23 | 0.39 / 0.0057 / 2.52 | **pass** |
+| float32 | G2 | `fcc2ba5` | 1.92 / -0.13 / 0.79 | 0.43 / 0.0044 / 2.24 | **pass** |
+| float32 against float64 | G2 | | 1.39 / -0.21 / 0.74 | 0.24 / 0.0027 / 2.18 | **pass** |
+
+Per point, V1 (float64):
+
+| Point (1, 5, 20, 45 MeV) | Port / stock weighted - 1 | Pull |
+|---|---|---|
+| `mb_multi` | -0.12, +0.29, +0.08, -0.27 % | -0.81, +1.67, +0.50, -1.66 |
+| `he_multi_cuboid` | -0.20, +0.17, +0.05, +0.06 % | -1.79, +1.42, +0.48, +0.52 |
+| `mb_multi_closed_m300`, `he_multi_closed_cuboid_m300` | +0.06, +0.02 % | +0.80, +0.23 |
+
+- **V2:** no histogram failed closed. float64: 9 of 140 p-values below 0.05 (7.0 expected), 3 below 0.01 (1.4).
+  float32 against stock: 9 and 1. float32 against float64: 18 below 0.05 and 6 below 0.01, more than expected,
+  with the spread still consistent with uniform (KS p 0.24). The float32 run against stock does not show the excess.
+- **Secondary:** within max(1 %, 2 sigma) of stock unweighted `se` at nine points. At `mb_multi_m045` the port
+  is 1.21 % below (float64; 1.07 % in float32), the running-pMax excess of split references (each part starts
+  from its own burn-in), as in the off-shell set. Not a pass criterion.
+- **Unit tests** (`test_multichannel.py`):
+  - the trial split and the per-channel normalisation;
+  - channel 0 against the card with that channel alone (identical rows);
+  - the device event path against the host path;
+  - shards across a channel boundary, and the batch size;
+  - closed channels as stock (eta left out, pi0 stops the run);
+  - the text and HDF5 output.
+- **Found while running it:** the first port set split its shards over ceil(n / 2^16) blocks, but each channel
+  rounds up on its own, so the last 27-59 thousand trials of each three-channel point were missing. `compare_v.py`
+  refuses such a set. The blocks were run as a fifth shard per point, and `run_v_set.sh` now asks
+  `pipeline.n_blocks`.
 
 ### V1 and V2 on a V100
 

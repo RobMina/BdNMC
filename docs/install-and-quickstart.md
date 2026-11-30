@@ -120,8 +120,10 @@ mediator.
 - **`--summary`:** appends stock's three summary lines.
 - **`--hdf5`:** one row per accepted DM in group `accepted`.
   - Arrays: `event`, `weight`, `prob`, `dm`, `electron`, `recoil_dm`, `vertex`, `parent`, `mediator` (four-vectors
-    E, px, py, pz; vertex x, y, z, t), `L`, `crossing`, `block`, `trial`, `slot`.
-  - Attributes: the card text, the seed and the predictions.
+    E, px, py, pz; vertex x, y, z, t), `L`, `crossing`, `block`, `trial`, `slot`; `channel` for a card with several
+    production channels.
+  - Attributes: the card text, the seed, the predictions and `channels` (JSON: each channel's Vnum, trials and
+    prediction).
   - `weight` sums to the predicted number of signal events. HDF5 is the fast format; text is 10-100x slower per
     event to write (13x on a laptop core, about 120x on the GPU node).
 - **`--weighted`:** writes every DM that reached the detector and passed the angle cuts, with its weight, instead of
@@ -131,7 +133,19 @@ Differences from stock's files:
 - the Summary line's last number is the number of events written, not the card's `samplesize` (the port runs a
   fixed number of trials);
 - weighted text output writes one DM per event, with that DM's scatter probability on the `event` line. Stock writes
-  one weight per event, the last DM's, which misstates events with two DM.
+  one weight per event, the last DM's, which misstates events with two DM;
+- with several production channels, the events come channel after channel (stock interleaves them, one channel
+  drawn per trial). The summary file has stock's lines: one per channel with its own prediction and Vnum, then the
+  total.
+
+**Several production channels.** Stock draws a channel for each trial with probability Vnum_i / Vnum_total; the
+port gives channel i that share of the trials outright (largest remainder, `pipeline.allocate`), runs each channel's
+blocks on their own (`pipeline.n_blocks` counts them: each channel rounds up to whole blocks), and scales channel i
+by Vnum_i / n_i. The expectation is stock's, without the multinomial noise of the draw; all channels are accepted
+against one maximum probability, as stock shares one pMax. `res["channels"]` holds each channel's Vnum, trials, hits
+and prediction; HDF5 output adds a `channel` array (an index into the `channels` attribute). A channel with a small
+Vnum share gets few trials (in stock too): proton brem gets 0.1 % of the trials of a MiniBooNE-like pi0 + eta + brem
+card but gives 11-24 % of its signal, so count the trials it needs.
 
 From Python: `bdnmc_jax.output.write_text(res, path, summary_path=None)` and `write_hdf5(res, path)`, where `res`
 is `pipeline.finish(candidates, weighted=...)`, or, faster for large outputs, `pipeline.events(card, n_trials,
@@ -170,7 +184,8 @@ electrons = c["electron"][res["accepted_mask"]]
 | Card setting | Port |
 |---|---|
 | `model` | `Dark_Photon` (and `Dark_Photon_DM`) |
-| `production_channel` | exactly one block, without `dist_mod`: `pi0_decay`, `eta_decay`, or `V_decay` (also `Brem_V`) with `production_distribution proton_brem` |
+| `production_channel` | one or more blocks, without `dist_mod`: `pi0_decay`, `eta_decay`, or `V_decay` (also `Brem_V`) with `production_distribution proton_brem`. With several, the trials are split among them in proportion to their Vnum (below) |
+| closed channels | in a card with several channels, an `eta_decay` with 2 m_chi > m_eta is left out (stock gives it branching ratio 0, so Vnum 0) and recorded in `closed_channels`. A closed `pi0_decay` raises (stock's pion generator throws and the run stops), and `V_decay` with 2 m_chi >= m_V is refused (stock keeps its Vnum and cannot decay the V) |
 | `production_distribution` | for `pi0_decay`: `pi0_sanfordwang` (built-in parameters, no `sanfordwang_file`/`distribution_parameter_file`) or `bmpt` (no `max_meson_momentum`); for `eta_decay`: `k0_sanfordwang` or `bpmt_k0`, with the same limits; for either meson: `particle_list` (with `particle_list_file`, optionally `particle_list_position true`); for `V_decay`: `proton_brem` |
 | `particle_list` file | as stock reads it (E ignored, rows reused from the top), but lines stock would skip or misread raise an error: fewer than four fields, an empty field, zero momentum with positions, an empty file. A relative path is opened from the working directory, as in stock |
 | masses, meson decays | 2 m_chi < m_meson. Stock's choice between the on-shell `DecayDM` and the off-shell `DecayDM_Off_Shell` (meson -> gamma V* -> gamma chi chi) is reproduced: off-shell when the total branching ratio exceeds 1.3x the on-shell one, except when 2 m_chi <= m_V < m_meson with 2 m_chi >= 0.97 m_V |

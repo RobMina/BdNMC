@@ -24,6 +24,9 @@ def main():
               f"{v1['mean_pull']:+.2f} chi2 p {v1['chi2_p']:.2f} | V2 {'pass' if v2['pass'] else 'FAIL'} KS p "
               f"{v2['ks_uniform_p']:.2f} min p {v2['min_p']:.2g} max|tail pull| {v2['max_abs_tail_pull']:.2f} "
               f"failed closed {v2['n_failed_closed']}")
+        ps = [h["p"] for p in d["points"].values() for h in p["V2"].values() if "p" in h]
+        print(f"{'':28s} V2 p-values: {len(ps)}, {sum(x < 0.05 for x in ps)} below 0.05 ({0.05 * len(ps):.1f} "
+              f"expected), {sum(x < 0.01 for x in ps)} below 0.01 ({0.01 * len(ps):.1f})")
         if not args.points:
             continue
         for stem, p in d["points"].items():
@@ -33,6 +36,9 @@ def main():
             if "rel_diff_se_weighted" in p:
                 extra = (f" se_w f32/f64-1 {p['rel_diff_se_weighted']:+.2e}"
                          f" theta_e=0 {p['fraction_theta_e_zero']['float32']:.2e}")
+            if "stock_weighted" in p:  # compare_v: port against stock weighted, and the secondary (stock unweighted)
+                extra = (f" port/stock_w-1 {p['port']['se_weighted'] / p['stock_weighted'][0] - 1:+.2%}"
+                         f" secondary {p['rel_diff_secondary']:+.2%} ({'ok' if p['secondary_ok'] else 'outside'})")
             print(f"    {stem:24s} pull {pull:+.2f}{extra} min V2 p {min_p:.2g}")
             if args.hists:
                 print("        " + "  ".join(f"{k} {h['p']:.1e}" if "p" in h else f"{k} {h['fail']}"
