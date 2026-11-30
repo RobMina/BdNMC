@@ -6,9 +6,9 @@ dark_photon_mass 1.1
 alpha_D 0.1
 POT 1e20
 pi0_per_POT 2.0
-samplesize 50000
-max_trials 20000000
-seed 2026120295
+samplesize 12500
+max_trials 25000000
+seed 2026120415
 burn_max 1000
 burn_timeout 20000
 beam_energy 120

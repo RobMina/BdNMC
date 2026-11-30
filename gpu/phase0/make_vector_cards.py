@@ -37,13 +37,15 @@ for meson, mv in (("rho", 0.77), ("omega", 0.78), ("phi", 1.02)):
     POINTS[f"mb_{meson}_mv{round(mv * 1000):04d}"] = ("mb_pi0_m005", "pi0_sanfordwang", (meson,), mv)
 POINTS["he_vec_list_cuboid_mv0800"] = ("he_list_cuboid_m005", "particle_list", ("rho", "omega", "phi"), 0.80)
 # per source card: unweighted (samplesize, max_trials, parts) and weighted (total trials, replicas); sized from the
-# port's rates (validation/channel_rates.py)
+# port's rates (validation/channel_rates.py, 2026-12-01: he 1.1-3.7e-3 accepted per trial, mb 1.8-3.1e-5) and
+# stock's 5 (mb) and 26 (he) us per trial on a UVA core: 5e5 events per he point in 40 parts of about 5 min, 1e5 per
+# mb point in 80 parts of about 6 min (1e6 mb events would be about 46 core-hours per point), replicas about 5 min
 SIZES = {
-    "he_pi0_cuboid_m005": {"unweighted": (1_000_000, 400_000_000, 20), "weighted": (80_000_000, 8)},
-    "mb_pi0_m005": {"unweighted": (1_000_000, 2_000_000_000, 40), "weighted": (480_000_000, 8)},
-    "he_list_cuboid_m005": {"unweighted": (1_000_000, 400_000_000, 20), "weighted": (80_000_000, 8)},
+    "he_pi0_cuboid_m005": {"unweighted": (500_000, 1_000_000_000, 40), "weighted": (80_000_000, 8)},
+    "mb_pi0_m005": {"unweighted": (100_000, 8_000_000_000, 80), "weighted": (480_000_000, 8)},
+    "he_list_cuboid_m005": {"unweighted": (500_000, 1_000_000_000, 40), "weighted": (80_000_000, 8)},
 }
-PORT_TRIALS = {"he_pi0_cuboid_m005": 80_000_000, "mb_pi0_m005": 500_000_000, "he_list_cuboid_m005": 80_000_000}
+PORT_TRIALS = {"he_pi0_cuboid_m005": 80_000_000, "mb_pi0_m005": 2_000_000_000, "he_list_cuboid_m005": 80_000_000}
 SEED0 = 2026120100
 V_CONFIG = HERE.parent / "validation" / "v_config_vector.json"
 
