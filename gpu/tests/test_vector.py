@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import bdnmc_jax  # noqa: F401
-from bdnmc_jax import branching, output, pipeline, rng
+from bdnmc_jax import branching, output, parents, pipeline, rng
 from bdnmc_jax.card import parse_card
 from bdnmc_jax.constants import momega, mphi, mrho
 
@@ -71,8 +71,25 @@ def test_a_vector_meson_outside_its_window_is_closed(tmp_path):
         pipeline.setup(parse_card(card))
 
 
-def test_the_list_card_leaves_phi_out_and_runs_rho_and_omega():
-    card = REF / "he_vec_list_cuboid_mv0800.dat"
+def _small_list(tmp_path):
+    """The list card he_vec_list_cuboid_mv0800 with its list (not in the repository) replaced by 2^16 rows of
+    BMPT momenta (he_rho_cuboid's parents) at positions spread over 0-50 m along z."""
+    (ch,) = pipeline.setup(parse_card(REF / "he_rho_cuboid_mv0770.dat"))[2]
+    p = np.asarray(parents.sample_block(ch.dist, rng.block_key(9, 0, 0), rng.BLOCK, ch.fmax, ch.m_meson)[0])
+    pos = np.zeros((len(p), 4))
+    pos[:, 2] = np.linspace(0.0, 50.0, len(p))
+    rows = np.column_stack([p[:, 1:], np.ones(len(p)), pos])
+    lst = tmp_path / "vec_list.dat"
+    lst.write_text("# px py pz E x y z t\n" + "\n".join(" ".join("%.17g" % v for v in r) for r in rows) + "\n")
+    lines = [f"particle_list_file {lst}" if ln.startswith("particle_list_file ") else ln
+             for ln in (REF / "he_vec_list_cuboid_mv0800.dat").read_text().splitlines()]
+    card = tmp_path / "vec_list_card.dat"
+    card.write_text("\n".join(lines) + "\n")
+    return card
+
+
+def test_the_list_card_leaves_phi_out_and_runs_rho_and_omega(tmp_path):
+    card = _small_list(tmp_path)
     closed = []
     _, _, chans = pipeline.setup(parse_card(card), closed=closed)
     assert closed == ["phi_decay"] and [ch.name for ch in chans] == ["rho_decay", "omega_decay"]
