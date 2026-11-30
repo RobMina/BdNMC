@@ -37,7 +37,7 @@ for meson, mv in (("rho", 0.77), ("omega", 0.78), ("phi", 1.02)):
     POINTS[f"mb_{meson}_mv{round(mv * 1000):04d}"] = ("mb_pi0_m005", "pi0_sanfordwang", (meson,), mv)
 POINTS["he_vec_list_cuboid_mv0800"] = ("he_list_cuboid_m005", "particle_list", ("rho", "omega", "phi"), 0.80)
 # per source card: unweighted (samplesize, max_trials, parts) and weighted (total trials, replicas); sized from the
-# port's rates (validation/channel_rates.py, 2026-12-01: he 1.1-3.7e-3 accepted per trial, mb 1.8-3.1e-5) and
+# port's rates (validation/channel_rates.py, 2026-11-30: he 1.1-3.7e-3 accepted per trial, mb 1.8-3.1e-5) and
 # stock's 5 (mb) and 26 (he) us per trial on a UVA core: 5e5 events per he point in 40 parts of about 5 min, 1e5 per
 # mb point in 80 parts of about 6 min (1e6 mb events would be about 46 core-hours per point), replicas about 5 min
 SIZES = {
@@ -79,6 +79,7 @@ def write_v_config():
                        "with the container build, unweighted split into parts (make_vector_cards.py), 8 weighted "
                        "replicas per point. Frozen before the first vector-meson port-against-stock comparison. "
                        "compare_v.py records this file's sha256.",
+           # sic: frozen on 2026-11-30; the date stays as written in the frozen (hashed) file
            "copied_from": f"v_config.json (sha256 {sha})", "frozen": "2026-12-01",
            "stock_runs": {"unweighted": "phase0/out/ref_s/{stem}_p*/O2_uva", "unweighted_parts": parts,
                           "weighted": "phase0/out/ref_w/{stem}_r*/O2_uva", "weighted_replicas": 8},

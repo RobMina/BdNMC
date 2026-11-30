@@ -21,7 +21,7 @@ cuboid detectors; `NCE_electron`; one or several production channels per card; r
 - **Several production channels in one card** (pi0 + eta + brem, and eta + brem with eta closed) pass V1 and V2
   on G2 at the first attempt, in float64 and in float32 ([below](#several-production-channels), 2026-11-30).
 - **Vector mesons** (`rho_decay`, `omega_decay`, `phi_decay`; bmpt, Sanford-Wang and particle_list parents) pass V1
-  and V2 on G2 in float64 and float32, after one fix found by the first comparison ([below](#vector-mesons), 2026-12-01).
+  and V2 on G2 in float64 and float32, after one fix found by the first comparison ([below](#vector-mesons), 2026-11-30).
 - **On a V100** (G2, float64, stock sampler) pi0, brem, eta and off-shell pass V1 and V2 again, and `particle_list`
   gives the same V1 pass and parent-only V2 failure ([below](#v1-and-v2-on-a-v100)).
 - **float32** (`BDNMC_JAX_PRECISION=float32`, for GPUs without fast float64), with four float32-safe rewrites, agrees
@@ -161,7 +161,7 @@ The port differs from stock where batching needs it:
 
 `gpu/v0/v0_dump.cpp` links the stock `-O2` library and prints about 15,400 values at `%.17g`:
 - `EeTMax`, `EeTMin`, `sigma2`, `dsigmadEe`, `ThetaEe`;
-- `Ldet` for a sphere, a cuboid and a rotated cuboid (6,000 rays);
+- `Ldet` for a sphere, a cuboid and a rotated cuboid, and for cylinders along, tilted from and across the beam (12,000 rays);
 - the pi0 branching ratios;
 - the Sanford-Wang density and the BMPT invariant cross section;
 - proton brem: `wpp` on a (z, pT^2, m_A) grid (1,323 points), `d2N` (726 points) and `V_prod_rate` for the two
@@ -654,7 +654,7 @@ float64 runs):
 `python -m pytest` in `gpu/` (about 2 min on G1, where compilation dominates; CI runs it on every push and pull
 request, environment C1 in [test-environments.md](test-environments.md)):
 - **Parser:** stock quirks.
-- **Geometry:** sphere and cuboid path lengths against analytic results.
+- **Geometry:** sphere, cuboid and cylinder path lengths against analytic results (the cylinder against an independent slab-and-tube chord, 10 nm: stock's side quadratic cancels near the axis); the cylinder's one-crossing branch (a ray from inside), rays along its axis and parallel to its faces, its float32 branch against float64, and its card keys.
 - **Physics:**
   - `sigma2` against the integral of `dsigmadEe`;
   - inverse kinematics;

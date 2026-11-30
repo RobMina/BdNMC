@@ -194,7 +194,7 @@ electrons = c["electron"][res["accepted_mask"]]
 | `proton_brem` window | `zmin`, `zmax`, `ptmax` (and `ptmin`, default 0) in the channel block, with 0 <= `zmin` <= `zmax` and `ptmin` <= `ptmax`; otherwise an error (stock continues with a zero-rate channel) |
 | `parent_sampler` (port option) | `"envelope"` works for the analytic meson distributions (validated for pi0 and on-shell eta; not run with off-shell decays) and for `proton_brem` (validated); refused for `particle_list` |
 | `signal_channel` | `NCE_electron` |
-| `detector` | `sphere`, `cuboid` (rotations included) |
+| `detector` | `sphere`, `cylinder` (`det-theta`, `det-phi` orient its axis) and `cuboid` (rotations included): stock's three shapes. Stock aborts a run when a ray meets a cylinder's boundary more than twice (only on the rim, within rounding); the port then raises |
 | `timing_cut` | must be 0 (unset) |
 | used as in stock | `epsilon`, `alpha_D`, `dark_matter_mass`, `dark_photon_mass`, `POT`, `pi0_per_POT`, `meson_per_pi0`, `beam_energy`, `p_num_target` + `n_num_target` (BMPT target A), materials, `min/max_scatter_energy`, `min/max_scatter_angle`, `efficiency`, `seed` |
 | ignored | `samplesize`, `max_trials`, `burn_max`, `burn_timeout`, `repeat_count`, `output_file`, `summary_file`, `output_mode` (the trial count is an argument; files are written only where asked) |

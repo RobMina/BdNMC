@@ -114,9 +114,11 @@ def ldet_cylinder(det, origin, p):
     Two crossings: entry and exit sorted, L = (exit - entry)|p|. One (the ray starts inside): `crossing[0]` keeps
     its initial 0, the exit is the crossing, L = t|p|. None: a miss. More than two only happens on the rim within
     rounding; stock throws there (an uncaught `size_t`, which ends the run), so the port returns L = NaN, which the
-    pipeline refuses (`ldet_ok`).
+    pipeline refuses (`ldet_ok`). float32 uses `_ldet_cylinder_interval` instead.
     """
-    r = jnp.asarray(det.center, dtype=p.dtype)  # dtype: a float32 test under x64 stays float32
+    if p.dtype == jnp.float32:
+        return _ldet_cylinder_interval(det, origin, p)
+    r = jnp.asarray(det.center, dtype=p.dtype)
     o = r - origin
     lv = det.axis
     l = jnp.asarray(lv, dtype=p.dtype)
@@ -133,35 +135,16 @@ def ldet_cylinder(det, origin, p):
     R2 = B2[..., None] * p + l - o
     f2 = nz & (B2 > 0) & (jnp.sqrt(_dot(R2, R2)) <= R)
     side = (f1.astype(jnp.int32) + f2) < 2
-    if p.dtype == jnp.float32:
-        # The stock quadratic (X, Y, Z below) cancels (o.l)^2 against |o|^2 l.l, terms of order (|o| |l|)^2, to get
-        # the offset from the axis; in float32 that loses the side crossings of a detector hundreds of metres away.
-        # The same roots from the components perpendicular to the axis: t0 +- sqrt(R^2 - |w|^2) / |b_perp|, with w
-        # the perpendicular offset at the closest approach t0.
-        n = math.sqrt(ll)
-        u = jnp.asarray(tuple(c / n for c in lv), dtype=p.dtype)
-        bp = p - _dot(p, u)[..., None] * u
-        op = o - _dot(o, u)[..., None] * u
-        bb = _dot(bp, bp)
-        ok = bb > 0
-        bb_safe = jnp.where(ok, bb, 1.0)
-        t0 = _dot(op, bp) / bb_safe
-        w = op - t0[..., None] * bp
-        h2 = R * R - _dot(w, w)
-        has = side & ok & (h2 > 0)
-        dt = jnp.sqrt(jnp.where(has, h2, 0.0) / bb_safe)
-        B3, B4 = t0 + dt, t0 - dt
-    else:
-        X = -(bl * bl) + _dot(p, p) * ll
-        Y = -2 * _dot(o, p) * ll + 2 * bl * ol
-        Z = -(ol * ol) - R * R * ll + _dot(o, o) * ll
-        sqr_arg = Y * Y - 4 * X * Z
-        # X = 0 (ray along the axis): stock divides by zero; its B3, B4 are then NaN or inf and fail the A test.
-        has = side & (sqr_arg > 0) & (X != 0)
-        sq = jnp.sqrt(jnp.where(has, sqr_arg, 0.0))
-        X_safe = jnp.where(X != 0, X, 1.0)
-        B3 = (-Y + sq) / (2 * X_safe)
-        B4 = (-Y - sq) / (2 * X_safe)
+    X = -(bl * bl) + _dot(p, p) * ll
+    Y = -2 * _dot(o, p) * ll + 2 * bl * ol
+    Z = -(ol * ol) - R * R * ll + _dot(o, o) * ll
+    sqr_arg = Y * Y - 4 * X * Z
+    # X = 0 (ray along the axis): stock divides by zero; its B3, B4 are then NaN or inf and fail the A test.
+    has = side & (sqr_arg > 0) & (X != 0)
+    sq = jnp.sqrt(jnp.where(has, sqr_arg, 0.0))
+    X_safe = jnp.where(X != 0, X, 1.0)
+    B3 = (-Y + sq) / (2 * X_safe)
+    B4 = (-Y - sq) / (2 * X_safe)
     A3 = (B3 * bl - ol) / ll
     A4 = (B4 * bl - ol) / ll
     s3 = has & (B3 > 0) & (A3 > -1) & (A3 < 1)
@@ -177,6 +160,51 @@ def ldet_cylinder(det, origin, p):
     L = jnp.where(two | one, (t_out - t_in) * jnp.sqrt(_dot(p, p)), 0.0)
     L = jnp.where(count > 2, jnp.nan, L)
     return L, t_in, t_out
+
+
+def _ldet_cylinder_interval(det, origin, p):
+    """The cylinder chord in float32, as the intersection of two t intervals: inside the slab between the faces and
+    inside the infinite tube, clipped at t = 0 (entry 0 for a ray that starts inside, as stock).
+
+    Stock's crossing count is not usable in float32: its face test (distance from the face centre <= R) and its side
+    test (axial coordinate strictly inside the faces) round differently near the rim, so a rim point is counted
+    twice (three crossings: stock aborts) or by neither test (one crossing, read as a ray from inside: a path from
+    the origin, hundreds of metres). The intervals cannot disagree with each other. The tube interval comes from the
+    components perpendicular to the axis, t0 +- sqrt(R^2 - |w|^2) / |b_perp| with w the perpendicular offset at the
+    closest approach t0: stock's quadratic cancels (o.l)^2 against |o|^2 l.l, which float32 cannot afford for a
+    detector hundreds of metres away. Agrees with stock's chord within rounding (tests/test_detector.py).
+    """
+    r = jnp.asarray(det.center, dtype=p.dtype)  # dtype: a float32 test under x64 stays float32
+    o = r - origin
+    lv = det.axis
+    h = math.sqrt(lv[0] * lv[0] + lv[1] * lv[1] + lv[2] * lv[2])
+    u = jnp.asarray(tuple(c / h for c in lv), dtype=p.dtype)
+    R = det.radius
+    pa, oa = _dot(p, u), _dot(o, u)  # the ray's axial coordinate relative to the centre is t pa - oa
+    par = pa == 0
+    pa_safe = jnp.where(par, 1.0, pa)
+    s1, s2 = (oa - h) / pa_safe, (oa + h) / pa_safe
+    in_slab = jnp.abs(oa) <= h  # for a ray parallel to the faces
+    slab_lo = jnp.where(par, jnp.where(in_slab, -jnp.inf, jnp.inf), jnp.minimum(s1, s2))
+    slab_hi = jnp.where(par, jnp.where(in_slab, jnp.inf, -jnp.inf), jnp.maximum(s1, s2))
+    bp = p - pa[..., None] * u
+    op = o - oa[..., None] * u
+    bb = _dot(bp, bp)
+    along = bb == 0
+    bb_safe = jnp.where(along, 1.0, bb)
+    t0 = _dot(op, bp) / bb_safe
+    w = op - t0[..., None] * bp
+    h2 = R * R - _dot(w, w)
+    dt = jnp.sqrt(jnp.maximum(h2, 0.0) / bb_safe)
+    in_tube = _dot(op, op) < R * R  # for a ray along the axis
+    tube_lo = jnp.where(along, jnp.where(in_tube, -jnp.inf, jnp.inf), jnp.where(h2 > 0, t0 - dt, jnp.inf))
+    tube_hi = jnp.where(along, jnp.where(in_tube, jnp.inf, -jnp.inf), jnp.where(h2 > 0, t0 + dt, -jnp.inf))
+    lo = jnp.maximum(jnp.maximum(slab_lo, tube_lo), 0.0)
+    hi = jnp.minimum(slab_hi, tube_hi)
+    hit = hi > lo
+    t_in = jnp.where(hit, lo, 0.0)
+    t_out = jnp.where(hit, hi, 0.0)
+    return jnp.where(hit, (t_out - t_in) * jnp.sqrt(_dot(p, p)), 0.0), t_in, t_out
 
 
 def ldet_cuboid(det, origin, p):

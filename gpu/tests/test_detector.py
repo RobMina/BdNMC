@@ -152,3 +152,27 @@ def test_cylinder_card(tmp_path):
                     "det-theta 0.3\ndet-phi 0.5\n")
     det = detector.from_card(card.parse_card(path))
     assert det == detector.make_cylinder(0.5, -2.0, 500.0, 8.0, 2.5, 0.3, 0.5)
+
+
+@pytest.mark.parametrize("args", CYLINDERS)
+def test_cylinder_float32_on_the_rim(args):
+    # rays aimed at the rim circles, within float32 rounding of them: stock's crossing count is inconsistent there in
+    # float32 (a rim point counted by both its face and side tests, or by neither); the interval form never is, and
+    # never returns more than the longest chord
+    det = detector.make_cylinder(*args)
+    c, a = np.asarray(det.center), np.asarray(det.axis)
+    e1 = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 * np.linalg.norm(a) else [0.0, 1.0, 0.0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(a / np.linalg.norm(a), e1)
+    rng = np.random.default_rng(3)
+    phi = rng.uniform(0, 2 * np.pi, 20000)
+    side = np.where(rng.uniform(size=20000) < 0.5, 1.0, -1.0)
+    target = c + side[:, None] * a + det.radius * (np.cos(phi)[:, None] * e1 + np.sin(phi)[:, None] * e2)
+    target += rng.normal(0, 3e-5, target.shape)
+    p = target * rng.uniform(0.1, 5, (20000, 1)) / np.linalg.norm(target, axis=1, keepdims=True)
+    L32, t0, t1 = (np.asarray(x) for x in detector.ldet_cylinder(det, jnp.zeros((20000, 3), jnp.float32),
+                                                                   jnp.asarray(p, jnp.float32)))
+    assert np.isfinite(L32).all() and (L32 >= 0).all()
+    assert L32.max() <= math.hypot(2 * np.linalg.norm(a), 2 * det.radius) * (1 + 1e-5)
+    ref = tube(det.center, det.axis, det.radius, np.zeros((20000, 3)), p)
+    np.testing.assert_allclose(L32, ref, atol=2e-3)
