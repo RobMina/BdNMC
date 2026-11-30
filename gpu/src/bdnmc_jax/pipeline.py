@@ -338,6 +338,12 @@ def _plan(n_trials, chans):
     return plan
 
 
+def n_blocks(card_path, n_trials, parent_sampler="stock"):
+    """The number of global blocks of a run (the range `candidates` shards over). One channel: ceil(n / BLOCK);
+    several: each channel's trials round up to whole blocks on their own, so there can be a few more."""
+    return len(_plan(n_trials, setup(cardmod.parse_card(card_path), parent_sampler)[2]))
+
+
 def _uniform(dev, ch, c, m_v):
     """A multi-channel batch's device rows with the keys every channel has: its channel index, the parent origin
     (zero unless a particle_list gives it) and the V mass (m_V unless the decay is off-shell)."""

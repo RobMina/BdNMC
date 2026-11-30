@@ -140,6 +140,14 @@ def _same(a, b):
             np.testing.assert_allclose(a[k], b[k], rtol=1e-6, atol=ATOL_M.get(k, 0), err_msg=k)
 
 
+def test_n_blocks_counts_every_channels_blocks(three):
+    card, res = three
+    nb = pipeline.n_blocks(card, N)
+    assert res["blocks"] == [0, nb]  # a full run covers every global block
+    assert nb > -(-N // rng.BLOCK)  # each of the three channels rounds up on its own
+    assert pipeline.n_blocks(CARDS / "mb_pi0_m005.dat", N) == -(-N // rng.BLOCK)
+
+
 def test_batch_does_not_change_a_multichannel_run(three):
     card, ref = three
     _same(pipeline.candidates(card, N, seed=7, batch=3)["candidates"], ref["candidates"])

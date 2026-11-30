@@ -44,7 +44,10 @@ for spec in $specs; do
     card=$root/phase0/cards/ref/$stem.dat
     [[ -e $card ]] || card=$root/phase0/cards/$stem.dat  # the 5 MeV brem references are the base cards' runs
     seed=$(( $(awk '$1 == "seed" {print $2}' "$card") + seed_offset ))
-    nb=$(( (n + block - 1) / block ))
+    # the run's global blocks: ceil(n / block) for one channel, a few more for a card with several channels
+    nb=$("$py" "$root/validation/run_port.py" "$card" "$n" --n-blocks --parent-sampler "$sampler" 2>/dev/null | tail -1)
+    [[ $nb =~ ^[0-9]+$ ]] || { echo "FAILED $stem: no block count"; continue; }
+    (( nb == (n + block - 1) / block )) || echo "$stem: $nb blocks (several channels)"
     for k in 0 1 2 3; do
         b0=$(( nb * k / 4 )); b1=$(( nb * (k + 1) / 4 ))
         out=$out_dir/$stem/shard$k.npz
