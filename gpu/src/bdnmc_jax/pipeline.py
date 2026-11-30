@@ -16,6 +16,7 @@ their recoil electron, interaction point and acceptance uniform already drawn. P
 maximum and accepts. Weighted mode is the same pass 1 with every candidate kept, weight = its probability.
 """
 from concurrent.futures import ThreadPoolExecutor
+import dataclasses
 from dataclasses import dataclass
 from functools import lru_cache, partial
 
@@ -49,6 +50,11 @@ class Channel:
     # vector mesons (rho, omega, phi; meson and list kinds): the meson turns into V by mixing, V takes its momentum
     # with mass m_V and decays to chi chi; no photon
     mixing: bool = False
+    # dist_mod position_offset (Position_Offset, after the parent distribution): (x, y, z, t) added to the parent's
+    # origin, or None
+    offset: tuple = None
+    # the card's timing_cut (s), 0 for none: each accepted DM counts with min(t_delay / timing_cut, 1)
+    timing_cut: float = 0.0
 
 
 # Masses, the sampler bars, Vnum, m_V Gamma_V and the list rows are traced leaves under jit (no recompile per mass,
@@ -56,7 +62,7 @@ class Channel:
 # and whether the decay is off-shell or by mixing are static.
 jax.tree_util.register_dataclass(
     Channel, data_fields=["m_meson", "fmax", "vnum", "m_v", "m_dm", "rows", "decay_fmax", "mv_gamma"],
-    meta_fields=["name", "dist", "kind", "offshell", "mixing"])
+    meta_fields=["name", "dist", "kind", "offshell", "mixing", "offset", "timing_cut"])
 
 
 @lru_cache(maxsize=None)
@@ -114,8 +120,6 @@ def _detector_and_signal(card, parent_sampler):
         raise NotImplementedError(f"model {card.model}")
     if card.signal_channel != "NCE_electron":
         raise NotImplementedError(f"signal channel {card.signal_channel}")
-    if card.timing_cut > 0:
-        raise NotImplementedError("timing_cut")
     det = detector.from_card(card)
     sc = electron.ElectronScatter(card.mass_dm, card.mass_v, card.epsilon, card.alpha_d,
                                   card.min_scatter_energy, card.max_scatter_energy,
@@ -124,9 +128,26 @@ def _detector_and_signal(card, parent_sampler):
 
 
 def _channel(card, ch, parent_sampler):
-    """One production-channel block of the card as a Channel; refuses what is not ported."""
-    if ch.dist_mods:
-        raise NotImplementedError(f"dist_mods {ch.dist_mods}")
+    """One production-channel block of the card as a Channel, with its position offset and the card's timing cut;
+    refuses what is not ported."""
+    chan = _channel_body(card, ch, parent_sampler)
+    off = _offset(ch)
+    if off is not None or card.timing_cut > 0:
+        chan = dataclasses.replace(chan, offset=off, timing_cut=float(max(card.timing_cut, 0.0)))
+    return chan
+
+
+def _offset(ch):
+    """Model.cpp: each `dist_mod position_offset` block adds a Position_Offset to the parent distribution, which
+    adds its (x, y, z, t) to the parent's origin after sampling; other dist_mod names are ignored, as in stock. The
+    offsets are read with stoi (Parameter.cpp), so 1.7 is 1 and -0.5 is 0 (card.py). None when there is none."""
+    mods = [o for name, o in ch.dist_mods if name == "position_offset"]
+    if not mods:
+        return None
+    return tuple(float(sum(o.get(k, 0) for o in mods)) for k in ("x-offset", "y-offset", "z-offset", "t-offset"))
+
+
+def _channel_body(card, ch, parent_sampler):
     if ch.production_channel in ("V_decay", "Brem_V") and ch.production_distribution == "proton_brem":
         return _brem_channel(card, ch, parent_sampler)
     if ch.production_channel not in MESONS:
@@ -151,15 +172,24 @@ def _channel(card, ch, parent_sampler):
     if ch.production_distribution == "particle_list":
         return _list_channel(ch, parent_sampler, m_meson, vnum, card, dec)
     if ch.production_distribution in ("pi0_sanfordwang", "k0_sanfordwang"):
-        if "sanfordwang_file" in ch.raw or "distribution_parameter_file" in ch.raw:
-            raise NotImplementedError("Sanford-Wang parameter file")
-        dist = parents.SanfordWang() if ch.production_distribution == "pi0_sanfordwang" else parents.SanfordWang.k0()
+        kind = "pi0" if ch.production_distribution == "pi0_sanfordwang" else "k0"
+        if ch.param_files:
+            params = {}
+            for path in ch.param_files:
+                cardmod.parse_parameter_file(path, params)
+            dist = parents.SanfordWang.from_params(kind, params)
+        else:
+            dist = parents.SanfordWang() if kind == "pi0" else parents.SanfordWang.k0()
         fmax = dist.fmax
     elif ch.production_distribution in ("bmpt", "bpmt_k0"):
-        if ch.max_meson_momentum > 0:
-            raise NotImplementedError("max_meson_momentum")
+        # stock reads a parameter file for every distribution but only Sanford-Wang uses it (ignored here too)
         dist = parents.BMPT(card.beam_energy, card.target_mass_number,
-                            choice="pi0" if ch.production_distribution == "bmpt" else "k0")
+                            choice="pi0" if ch.production_distribution == "bmpt" else "k0",
+                            p_cap=ch.max_meson_momentum if ch.max_meson_momentum > 0 else -1.0)
+        if dist.p_cap > 0 and dist.p_cap > dataclasses.replace(dist, p_cap=-1.0).p_max:
+            raise NotImplementedError(f"max_meson_momentum {dist.p_cap:g} above BMPT's kinematic limit "
+                                      f"{dataclasses.replace(dist, p_cap=-1.0).p_max:g} GeV (stock's theta loop "
+                                      "never ends there)")
         fmax = dist.find_fmax()
     else:
         raise NotImplementedError(f"distribution {ch.production_distribution}")
@@ -294,6 +324,9 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
     else:
         par, pinfo = parents.sample_block(ch.dist, key, n, ch.fmax, ch.m_meson)
         med, d1, d2, m_med = _meson_decay(ch, key, par, n, pinfo)
+    if ch.offset is not None:
+        # Position_Offset after the parent distribution: zero origin (analytic parents, brem) or the list's
+        origin = (jnp.zeros((n, 4), med.dtype) if origin is None else origin) + jnp.asarray(ch.offset, med.dtype)
     valid = jnp.arange(n) < n_valid
     dm = jnp.concatenate([d1, d2])  # candidate slot = dm index * n + trial index
     # The DM start at the parent's origin, except for the vector mesons: their GenDM makes the V as a new Particle
@@ -336,7 +369,24 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
         out["origin"] = origin[trial]  # parent origin = V origin = DM origin (x, y, z, t); vector mesons: parent only
     if m_med is not None:
         out["med_mass"] = m_med[trial]  # off-shell: the V* mass sqrt(s)
+    if ch.timing_cut > 0:
+        out["timing"] = jnp.where(live, timing_factor(ch.timing_cut, vtx, cdm, ch.m_dm), 1.0)
     return out
+
+
+def timing_factor(tcut, vertex, dm, m_dm):
+    """main.cpp t_delay_fraction for each accepted DM: t_delay = |x| / (beta c) - |x| / c, with x the interaction
+    point measured from (0, 0, 0) (not from the DM's start) and beta the DM's speed; the DM counts 1 when t_delay >
+    tcut and 1 - (tcut - t_delay) / tcut otherwise. In float32 t_delay is formed as |x| / c x m^2 / (p (E + p)),
+    since 1/beta - 1 is ~1e-7 for a GeV DM and the stock difference would be all rounding."""
+    pos = jnp.sqrt(vertex[:, 0] ** 2 + vertex[:, 1] ** 2 + vertex[:, 2] ** 2)
+    mom = momentum(dm)
+    if dm.dtype == jnp.float32:
+        tdelay = pos / speed_of_light * (m_dm * m_dm / (mom * (dm[:, 0] + mom)))
+    else:
+        speed = mom / dm[:, 0]
+        tdelay = pos / speed / speed_of_light - pos / speed_of_light
+    return jnp.where(tdelay > tcut, 1.0, 1 - (tcut - tdelay) / tcut)
 
 
 @partial(jax.jit, static_argnames=("det", "cap"))
@@ -348,9 +398,9 @@ def blocks_batch(det, sc, ch, e_density, seed, chan_index, block_indices, n_vali
 
 
 CANDIDATE_KEYS = ("block", "trial", "slot", "prob", "u_acc", "ang_ok", "dm", "electron", "recoil_dm", "vertex",
-                  "parent", "mediator", "L", "crossing", "origin", "med_mass", "channel")
-# origin: particle_list channels; med_mass: off-shell decays; channel: cards with several channels, where every
-# channel's rows carry all of these keys (_uniform)
+                  "parent", "mediator", "L", "crossing", "origin", "med_mass", "channel", "timing")
+# origin: particle_list channels and position offsets; med_mass: off-shell decays; channel: cards with several
+# channels, where every channel's rows carry all of these keys (_uniform); timing: cards with a timing_cut
 
 
 CHECK_KEYS = ("count", "parent_info", "prob_sum", "recoil_ok", "e_ok", "ldet_ok")  # per block; copied to the host every batch
@@ -380,6 +430,8 @@ def _uniform(dev, ch, c, m_v):
         out["origin"] = jnp.zeros(prob.shape + (4,), prob.dtype)
     if "med_mass" not in out:
         out["med_mass"] = jnp.full(prob.shape, m_v, prob.dtype)
+    if ch.timing_cut > 0 and "timing" not in out:
+        out["timing"] = jnp.ones(prob.shape, prob.dtype)
     return out
 
 
@@ -468,7 +520,7 @@ def _check_batch(ch, chunk, out, cap):
         return chunk[int(np.argmax(bad))]
     if (pi_["filled"] != rng.BLOCK).any():
         raise RuntimeError(f"block {first(pi_['filled'] != rng.BLOCK)}: parent sampler ran out of rounds")
-    if pi_["over_bar"].any() and not isinstance(ch.dist, parents.SanfordWang):
+    if pi_["over_bar"].any() and not (isinstance(ch.dist, parents.SanfordWang) and ch.dist.clip):
         raise RuntimeError(f"block {first(pi_['over_bar'] > 0)}: parent proposals above the bar")
     if "decay_filled" in pi_ and ((pi_["decay_filled"] != rng.BLOCK) | (pi_["decay_over_bar"] > 0)).any():
         raise RuntimeError(f"block {first((pi_['decay_filled'] != rng.BLOCK) | (pi_['decay_over_bar'] > 0))}: "
@@ -591,6 +643,11 @@ def events(card_path, n_trials, seed=None, weighted=False, batch=8, cap=1024, pa
     if max_device_bytes is None:
         limit = (jax.devices()[0].memory_stats() or {}).get("bytes_limit")
         max_device_bytes = limit // 2 if limit else 8 << 30
+    if cardmod.parse_card(card_path).timing_cut > 0:
+        # the device pass 2 sums plain probabilities and counts; a timing cut weights them, so use the host path
+        res = finish(candidates(card_path, n_trials, seed, batch=batch, cap=cap, parent_sampler=parent_sampler),
+                     weighted)
+        return res | {"events_path": "host"}
     stats = {}
     run, batches = _pass1(card_path, n_trials, seed, None, batch, cap, parent_sampler, (), stats)
     chans = run["chans"]
@@ -703,13 +760,17 @@ def finish(res, weighted=False):
         res = res | {"channels": [dict(ch) for ch in res["channels"]]}  # _se fills in their se; keep the input as is
     pmax = float(cat["prob"].max()) if len(cat["prob"]) else 0.0
     accepted = cat["ang_ok"] if weighted else (cat["prob"] > cat["u_acc"] * pmax) & cat["ang_ok"]
+    # timing_cut: stock adds the DM's timing factor (weighted: pMax x factor) instead of 1 (main.cpp scat_list)
+    tf = cat.get("timing")
+    wprob = cat["prob"] if tf is None else cat["prob"].astype(np.float64) * tf
     if _multi(res):
         sel = [cat["channel"] == c for c in range(len(res["channels"]))]
-        weight_c = [float(cat["prob"][cat["ang_ok"] & s].sum(dtype=np.float64)) for s in sel]
-        acc_c = [int((accepted & s).sum()) for s in sel]
+        weight_c = [float(wprob[cat["ang_ok"] & s].sum(dtype=np.float64)) for s in sel]
+        acc_c = [int((accepted & s).sum()) if tf is None else float(tf[accepted & s].sum(dtype=np.float64))
+                 for s in sel]
     else:
-        weight_c = [float(cat["prob"][cat["ang_ok"]].sum(dtype=np.float64))]  # float64 sum also of a float32 run
-        acc_c = [accepted.sum()]
+        weight_c = [float(wprob[cat["ang_ok"]].sum(dtype=np.float64))]  # float64 sum also of a float32 run
+        acc_c = [accepted.sum() if tf is None else float(tf[accepted].sum(dtype=np.float64))]
     se, se_w = _se(res, acc_c, weight_c, pmax, weighted)
     return res | {"pmax": pmax, "se": se, "se_weighted": se_w, "accepted": int(accepted.sum()),
                   "accepted_mask": accepted, "weighted": weighted}

@@ -69,6 +69,8 @@ def stock_weighted(logs):
 def port_v1(res):
     c, n, scale = res["candidates"], res["trials"], res["vnum"] * res["efficiency"]
     w = np.where(c["ang_ok"], c["prob"], 0.0).astype(np.float64)  # a float32 run's weights summed in float64
+    if "timing" in c:
+        w = w * c["timing"]  # timing_cut: each DM counts with its timing factor (stock's scat_list)
     trial_id = c["block"].astype(np.int64) * rng.BLOCK + c["trial"]  # global block: unique over channels too
     uniq, inv = np.unique(trial_id, return_inverse=True)
     per_trial = np.bincount(inv, weights=w)

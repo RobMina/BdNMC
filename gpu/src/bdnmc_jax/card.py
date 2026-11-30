@@ -77,6 +77,9 @@ class Channel:
     ptmax: float = -1.0
     raw: dict = field(default_factory=dict)  # every key the block consumed, as text
     dist_mods: list = field(default_factory=list)  # [(name, {"x-offset": int, ...})]
+    # sanfordwang_file / distribution_parameter_file, in card order: stock parses each into one map
+    # (parse_parameter_file), so a later file overrides an earlier one's keys
+    param_files: list = field(default_factory=list)
 
 
 @dataclass
@@ -193,9 +196,29 @@ def _channel(lines, i, name):
             ch.dist_mods.append((val, offsets))
             continue
         ch.raw[key] = val
+        if key in ("sanfordwang_file", "distribution_parameter_file"):
+            ch.param_files.append(val)
         if key == "production_distribution":
             ch.production_distribution = val
         elif key in numeric:
             setattr(ch, key, stod(val))
     ch.raw["__next__"] = i
     return ch
+
+
+def parse_parameter_file(path, params=None):
+    """Parameter.cpp parse_parameter_file: `key value` lines into a map (values kept as text; stock converts them
+    with stod when it queries a key). Stock prints "Could not open" and goes on with no parameters; the port raises.
+    A relative path is opened from the working directory, as in stock."""
+    params = {} if params is None else params
+    try:
+        text = Path(path).read_text()
+    except OSError as e:
+        raise FileNotFoundError(f"distribution parameter file {path!r}: {e}") from None
+    for line in text.split("\n"):
+        status, key, val = split_string(line)
+        if status == 1:
+            params[key] = val
+        elif status == -1:
+            raise ValueError(f"{path}: improperly formatted line {line!r} (stock skips it)")
+    return params

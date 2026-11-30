@@ -48,7 +48,7 @@ PARENT = {"pi0_decay": ("pion", MASS_PION_NEUTRAL), "eta_decay": ("eta", MASS_ET
 CHANNEL_NAME = {"V_decay": "Dark_Bremsstrahlung", "Brem_V": "Dark_Bremsstrahlung"}
 FORMAT = "bdnmc-jax-events/1"
 HDF5_KEYS = ("block", "trial", "slot", "prob", "L", "dm", "electron", "recoil_dm", "vertex", "mediator", "parent",
-             "crossing", "origin", "med_mass", "channel")  # written per accepted DM, after event and weight;
+             "crossing", "origin", "med_mass", "channel", "timing")  # per accepted DM, after event and weight;
 # channel: index into the run's channels (attribute `channels`), cards with several production channels only
 
 
@@ -102,13 +102,20 @@ def row_weights(res, rows):
     """Weight per accepted DM; the weights sum to the run's predicted signal events (res["se"])."""
     c = res["candidates"]
     chan = np.asarray(c["channel"])[rows] if "channel" in c else None
-    return _weights(res, np.asarray(c["prob"])[rows] if res.get("weighted") else None, len(rows), len(rows), chan)
+    timing = np.asarray(c["timing"])[rows] if "timing" in c else None
+    return _weights(res, np.asarray(c["prob"])[rows] if res.get("weighted") else None, len(rows), len(rows), chan,
+                    timing)
 
 
-def _weights(res, prob, n, total, chan=None):
+def _weights(res, prob, n, total, chan=None, timing=None):
     """n weights. One channel: weighted, prob / trials x Vnum x efficiency; unweighted, each is se / total (total:
     the accepted rows of the whole run). Several channels (`chan`, each row's channel index): the row's channel
-    scale, x prob weighted or x pMax unweighted."""
+    scale, x prob weighted or x pMax unweighted. With a timing cut (`timing`, each row's factor) every weight is
+    multiplied by its factor (unweighted: Vnum / trials x efficiency x pMax x factor), so they still sum to se."""
+    if timing is not None:
+        if res.get("weighted") or (chan is not None and len(_channels(res)) > 1):
+            return _weights(res, prob, n, total, chan) * timing
+        return res["vnum"] / res["trials"] * res["efficiency"] * res["pmax"] * np.asarray(timing, np.float64)
     if chan is not None and len(_channels(res)) > 1:
         scale = _channel_scale(res)[chan]
         return prob * scale if res.get("weighted") else scale * res["pmax"]
@@ -226,7 +233,7 @@ def _write_streamed(g, res):
     for d, n in chunks:
         part = {k: np.asarray(d[k])[:n] for k in keys}  # waits for these arrays' copies only
         part = {"event": np.asarray(d["event"])[:n].astype(np.int64),
-                "weight": _weights(res, part["prob"], n, n_rows, part.get("channel"))} | part
+                "weight": _weights(res, part["prob"], n, n_rows, part.get("channel"), part.get("timing"))} | part
         for k, v in part.items():
             if k not in ds:
                 ds[k] = g.create_dataset(k, (n_rows,) + v.shape[1:], v.dtype)

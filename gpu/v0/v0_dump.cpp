@@ -10,6 +10,7 @@
 #include "Particle.h"
 #include "Proton_Brem_Distribution.h"
 #include "constants.h"
+#include "Parameter.h"
 
 #include <cmath>
 #include <cstdio>
@@ -141,5 +142,22 @@ int main() {
                         brV_to_dm_dm(mvv, mxx, kap, alD));
         }
     }
+    // Sanford-Wang with a distribution-parameter map (set_fit_parameters): the pi+/pi- and K0 densities with changed
+    // c, d, e and maximum_pi_momentum, on the grids above scaled to the new momentum range (the burned-in bars
+    // depend on the random stream and are not printed)
+    production_channel pc;
+    pc.dist_param_map["c3"] = "1.2";
+    pc.dist_param_map["d3"] = "6.0";
+    pc.dist_param_map["c6"] = "5.0";
+    pc.dist_param_map["e2"] = "1.8";
+    pc.dist_param_map["maximum_pi_momentum"] = "7.0";
+    sanfordwang swp("pi0_sanfordwang");
+    swp.set_fit_parameters(pc);
+    for (int i = 1; i <= 40; i++)
+        for (int j = 1; j <= 40; j++) {
+            double p = 7.0 * i / 40.0, th = (pi / 2) * j / 40.0;
+            std::printf("sanfordwang_params %.17g %.17g %.17g %.17g\n", p, th,
+                        std::sin(th) * (swp.swpim(p, th) + swp.swpip(p, th)), std::sin(th) * swp.swK(p, th));
+        }
     return 0;
 }

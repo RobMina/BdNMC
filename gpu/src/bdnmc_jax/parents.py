@@ -51,10 +51,62 @@ class SanfordWang:
     d: tuple = (0, 213.7000, 0.937900, 5.454000, 1.210000, 1.284000, 4.781000, 0.073380, 8.329000, 1.000000)
     kind: str = "pi0"
     e: tuple = (0, 15.130, 1.975, 4.084, 0.928, 0.731, 4.362, 0.048, 13.300, 1.278)
+    # stock's fixed bar clips the density (values above it accepted with probability 1); False after a parameter
+    # file, whose burned-in bar the port replaces by a grid maximum (from_params)
+    clip: bool = True
 
     @classmethod
     def k0(cls):
         return cls(fmax=0.6506, kind="k0")
+
+    @classmethod
+    def from_params(cls, kind, params, margin=1.02):
+        """sanfordwang::set_fit_parameters with a distribution-parameter map (card.parse_parameter_file):
+        `Beam_Energy` (pB), `maximum_pi_momentum` (ppimax), c1..c9, d1..d9 (pi+, pi-), e1..e9 (K0).
+
+        Stock re-burns a bar when any of them is set: fpi0max (pi0 laws) if pB, ppimax or a c or d key is set,
+        sigKmax (K0) if pB, ppimax or an e key is. The burn-in is 20 000 draws, each accepted against the running
+        maximum, after which the bar is fixed, so stock samples min(f, bar) with the bar within about 1e-4 of the
+        maximum of f (the clipped probability is of order its square). The port samples f unclipped against its
+        grid maximum times `margin` and fails if any proposal exceeds it, as for BMPT. With no key that applies,
+        stock keeps its fixed, clipping bar, and so does the port."""
+        base = cls() if kind == "pi0" else cls.k0()
+        vals = {}
+        for k, v in params.items():
+            try:
+                vals[k] = float(v)  # stock's stod; a value it cannot read leaves the default (it prints an error)
+            except ValueError:
+                raise ValueError(f"distribution parameter {k} = {v!r} is not a number (stock keeps the default)")
+        pB, ppimax = vals.get("Beam_Energy", base.pB), vals.get("maximum_pi_momentum", base.ppimax)
+        arr = {}
+        for name, old in (("c", base.c), ("d", base.d), ("e", base.e)):
+            arr[name] = (0,) + tuple(vals.get(f"{name}{i}", old[i]) for i in range(1, 10))
+        common = "Beam_Energy" in vals or "maximum_pi_momentum" in vals
+        own = ("c", "d") if kind == "pi0" else ("e",)
+        reburn = common or any(f"{n}{i}" in vals for n in own for i in range(1, 10))
+        dist = cls(pB=pB, ppimax=ppimax, fmax=base.fmax, c=arr["c"], d=arr["d"], kind=kind, e=arr["e"])
+        if not reburn:
+            return dist
+        unclipped = cls(pB=pB, ppimax=ppimax, fmax=1.0, c=arr["c"], d=arr["d"], kind=kind, e=arr["e"], clip=False)
+        return cls(pB=pB, ppimax=ppimax, fmax=unclipped.find_fmax() * margin, c=arr["c"], d=arr["d"], kind=kind,
+                   e=arr["e"], clip=False)
+
+    def find_fmax(self, n=2000):
+        """Grid maximum of the density over p in (0, ppimax], theta in (0, pi/2], zoomed twice onto the peak."""
+        plo, phi_, tlo, thi = self.ppimax / n, self.ppimax, pi / 2 / n, pi / 2.0
+        best = 0.0
+        for _ in range(3):
+            P, T = np.meshgrid(np.linspace(plo, phi_, n), np.linspace(tlo, thi, n), indexing="ij")
+            f = np.asarray(self.density(jnp.asarray(P), jnp.asarray(T)))
+            f = np.where(np.isfinite(f), f, 0.0)
+            i, j = np.unravel_index(np.argmax(f), f.shape)
+            best = max(best, float(f[i, j]))
+            dp, dt = (phi_ - plo) / (n - 1), (thi - tlo) / (n - 1)
+            plo, phi_ = max(P[i, j] - 20 * dp, self.ppimax / n), min(P[i, j] + 20 * dp, self.ppimax)
+            tlo, thi = max(T[i, j] - 20 * dt, pi / 2 / n), min(T[i, j] + 20 * dt, pi / 2.0)
+        if not best > 0:
+            raise ValueError("Sanford-Wang density is not positive anywhere in its (p, theta) range")
+        return best
 
     def _sw(self, c, p, th):
         pB = self.pB
@@ -83,7 +135,8 @@ class SanfordWang:
         return v * (pi / 2.0)
 
     def uv_density(self, p, v):
-        return jnp.minimum(self.density(p, self.theta_of(p, v)), self.fmax)
+        f = self.density(p, self.theta_of(p, v))
+        return jnp.minimum(f, self.fmax) if self.clip else f
 
 
 # --- BMPT --------------------------------------------------------------------------------------------------------
@@ -105,6 +158,7 @@ class BMPT:
     margin: float = 1.02
     max_shrinks: int = 400
     choice: str = "pi0"
+    p_cap: float = -1.0  # the channel's max_meson_momentum (BMPT::set_pmax), used when > 0
 
     @property
     def meson_mass(self):
@@ -121,6 +175,8 @@ class BMPT:
 
     @property
     def p_max(self):
+        if self.p_cap > 0:  # Model.cpp: set_pmax after the constructor's burn-in over the full range
+            return self.p_cap
         return self.beam_energy - 2 * mp - self.meson_mass
 
     theta_max = pi / 2.0

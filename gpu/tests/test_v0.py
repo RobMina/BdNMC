@@ -222,3 +222,15 @@ def test_vector_mesons(dump):
     # the windows: omega and phi are zero outside +-0.1 and +-0.15 GeV, rho above 1.6 GeV
     assert (rows[np.abs(rows[:, 0] - momega) > 0.1 + 1e-9, 3] == 0).all()
     assert (rows[np.abs(rows[:, 0] - mphi) > 0.15 + 1e-9, 4] == 0).all() and (rows[rows[:, 0] > 1.6 + 1e-9, 2] == 0).all()
+
+
+def test_sanfordwang_parameter_file(dump):
+    if "sanfordwang_params" not in dump:
+        pytest.skip("v0_dump.txt predates the Sanford-Wang parameter entries (rebuild the harness)")
+    params = {"c3": "1.2", "d3": "6.0", "c6": "5.0", "e2": "1.8", "maximum_pi_momentum": "7.0"}
+    r = dump["sanfordwang_params"]
+    sw = parents.SanfordWang.from_params("pi0", params)
+    k0 = parents.SanfordWang.from_params("k0", params)
+    assert sw.ppimax == 7.0 and not sw.clip and not k0.clip
+    _check_sanfordwang(sw, r[:, [0, 1, 2]])
+    _check_sanfordwang(k0, r[:, [0, 1, 3]])
