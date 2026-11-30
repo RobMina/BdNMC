@@ -91,8 +91,13 @@ def test_sigma2_and_dsigma(dump):
     ("Ldet_sphere", detector.Sphere((0.0, -1.9, 491.0), 5.0)),
     ("Ldet_cuboid", detector.make_cuboid(0.0, -2.0, 500.0, 3.0, 3.0, 10.0, 0.0, 0.0, 0.0)),
     ("Ldet_rotated", detector.make_cuboid(0.5, -2.0, 500.0, 3.0, 4.0, 10.0, 0.3, 0.05, -0.2)),
+    ("Ldet_cylinder", detector.make_cylinder(0.0, -2.0, 500.0, 10.0, 3.0, 0.0, 0.0)),
+    ("Ldet_cylinder_tilted", detector.make_cylinder(0.5, -2.0, 500.0, 8.0, 2.5, 0.3, 0.5)),
+    ("Ldet_cylinder_across", detector.make_cylinder(0.0, -1.0, 500.0, 6.0, 2.0, math.pi / 2, 0.0)),
 ])
 def test_ldet(dump, name, det):
+    if name not in dump:
+        pytest.skip(f"v0_dump.txt predates the {name} entries (rebuild the harness)")
     r = dump[name]
     L = np.asarray(detector.ldet(det, jnp.zeros((len(r), 3)), jnp.asarray(r[:, :3]))[0])
     assert ((L > 0) == (r[:, 3] > 0)).all(), "hit/miss disagrees"

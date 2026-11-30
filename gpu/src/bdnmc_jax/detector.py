@@ -21,6 +21,20 @@ class Sphere:
 
 
 @dataclass(frozen=True)
+class Cylinder:
+    center: tuple
+    axis: tuple  # stock detector_cylinder::l: from the centre to the centre of one circular face (half the length)
+    radius: float
+
+
+def make_cylinder(x, y, z, length, radius, theta, phi):
+    """detector_cylinder constructor; the card passes (length, radius, det-theta, det-phi)."""
+    axis = (length * math.cos(phi) * math.sin(theta) / 2, length * math.sin(phi) * math.sin(theta) / 2,
+            length * math.cos(theta) / 2)
+    return Cylinder((x, y, z), axis, radius)
+
+
+@dataclass(frozen=True)
 class Cuboid:
     center: tuple
     faces: tuple  # 6 x 3: vectors from the centre to the face centres (stock detector_cuboid::face)
@@ -48,12 +62,14 @@ def make_cuboid(x, y, z, width, height, length, phi, theta, psi):
 
 
 def from_card(card):
-    """Parameter::Build_Detector. Only sphere and cuboid are ported so far."""
+    """Parameter::Build_Detector: sphere, cylinder and cuboid (stock's three shapes)."""
     k = card.keymap
     shape = k.get("detector")
     pos = tuple(stod(k[a]) for a in ("x-position", "y-position", "z-position"))
     if shape == "sphere":
         return Sphere(pos, stod(k["radius"]))
+    if shape == "cylinder":
+        return make_cylinder(*pos, *(stod(k[a]) for a in ("length", "radius", "det-theta", "det-phi")))
     if shape == "cuboid":
         return make_cuboid(*pos, *(stod(k[a]) for a in ("width", "height", "length", "det-phi", "det-theta",
                                                          "det-psi")))
@@ -88,6 +104,79 @@ def ldet_sphere(det, origin, p):
     hit = ~miss & (t_out > t_in)
     L = jnp.where(hit, (t_out - t_in) * jnp.sqrt(A), 0.0)
     return L, jnp.where(hit, t_in, 0.0), jnp.where(hit, t_out, 0.0)
+
+
+def ldet_cylinder(det, origin, p):
+    """detector_cylinder::Ldet. Stock collects the crossing parameters t > 0 in order: the +l face (B1) and the -l
+    face (B2) when the ray is not parallel to them and meets them within the radius, then, while fewer than two are
+    found, the two roots of the side quadratic (B3, B4) whose axial coordinate is strictly inside the faces.
+
+    Two crossings: entry and exit sorted, L = (exit - entry)|p|. One (the ray starts inside): `crossing[0]` keeps
+    its initial 0, the exit is the crossing, L = t|p|. None: a miss. More than two only happens on the rim within
+    rounding; stock throws there (an uncaught `size_t`, which ends the run), so the port returns L = NaN, which the
+    pipeline refuses (`ldet_ok`).
+    """
+    r = jnp.asarray(det.center, dtype=p.dtype)  # dtype: a float32 test under x64 stays float32
+    o = r - origin
+    lv = det.axis
+    l = jnp.asarray(lv, dtype=p.dtype)
+    ll = lv[0] * lv[0] + lv[1] * lv[1] + lv[2] * lv[2]
+    R = det.radius
+    bl = _dot(p, l)
+    ol = _dot(o, l)
+    nz = bl != 0
+    bl_safe = jnp.where(nz, bl, 1.0)
+    B1 = (ol + ll) / bl_safe
+    R1 = B1[..., None] * p - l - o
+    f1 = nz & (B1 > 0) & (jnp.sqrt(_dot(R1, R1)) <= R)
+    B2 = (ol - ll) / bl_safe
+    R2 = B2[..., None] * p + l - o
+    f2 = nz & (B2 > 0) & (jnp.sqrt(_dot(R2, R2)) <= R)
+    side = (f1.astype(jnp.int32) + f2) < 2
+    if p.dtype == jnp.float32:
+        # The stock quadratic (X, Y, Z below) cancels (o.l)^2 against |o|^2 l.l, terms of order (|o| |l|)^2, to get
+        # the offset from the axis; in float32 that loses the side crossings of a detector hundreds of metres away.
+        # The same roots from the components perpendicular to the axis: t0 +- sqrt(R^2 - |w|^2) / |b_perp|, with w
+        # the perpendicular offset at the closest approach t0.
+        n = math.sqrt(ll)
+        u = jnp.asarray(tuple(c / n for c in lv), dtype=p.dtype)
+        bp = p - _dot(p, u)[..., None] * u
+        op = o - _dot(o, u)[..., None] * u
+        bb = _dot(bp, bp)
+        ok = bb > 0
+        bb_safe = jnp.where(ok, bb, 1.0)
+        t0 = _dot(op, bp) / bb_safe
+        w = op - t0[..., None] * bp
+        h2 = R * R - _dot(w, w)
+        has = side & ok & (h2 > 0)
+        dt = jnp.sqrt(jnp.where(has, h2, 0.0) / bb_safe)
+        B3, B4 = t0 + dt, t0 - dt
+    else:
+        X = -(bl * bl) + _dot(p, p) * ll
+        Y = -2 * _dot(o, p) * ll + 2 * bl * ol
+        Z = -(ol * ol) - R * R * ll + _dot(o, o) * ll
+        sqr_arg = Y * Y - 4 * X * Z
+        # X = 0 (ray along the axis): stock divides by zero; its B3, B4 are then NaN or inf and fail the A test.
+        has = side & (sqr_arg > 0) & (X != 0)
+        sq = jnp.sqrt(jnp.where(has, sqr_arg, 0.0))
+        X_safe = jnp.where(X != 0, X, 1.0)
+        B3 = (-Y + sq) / (2 * X_safe)
+        B4 = (-Y - sq) / (2 * X_safe)
+    A3 = (B3 * bl - ol) / ll
+    A4 = (B4 * bl - ol) / ll
+    s3 = has & (B3 > 0) & (A3 > -1) & (A3 < 1)
+    s4 = has & (B4 > 0) & (A4 > -1) & (A4 < 1)
+    ts = jnp.stack([B1, B2, B3, B4], axis=-1)
+    ok4 = jnp.stack([f1, f2, s3, s4], axis=-1)
+    count = jnp.sum(ok4, axis=-1)
+    lo = jnp.min(jnp.where(ok4, ts, jnp.inf), axis=-1)
+    hi = jnp.max(jnp.where(ok4, ts, -jnp.inf), axis=-1)
+    two, one = count == 2, count == 1
+    t_in = jnp.where(two, lo, 0.0)
+    t_out = jnp.where(two | one, hi, 0.0)
+    L = jnp.where(two | one, (t_out - t_in) * jnp.sqrt(_dot(p, p)), 0.0)
+    L = jnp.where(count > 2, jnp.nan, L)
+    return L, t_in, t_out
 
 
 def ldet_cuboid(det, origin, p):
@@ -140,4 +229,6 @@ def ldet(det, origin, p):
         return ldet_sphere(det, origin, p)
     if isinstance(det, Cuboid):
         return ldet_cuboid(det, origin, p)
+    if isinstance(det, Cylinder):
+        return ldet_cylinder(det, origin, p)
     raise TypeError(det)

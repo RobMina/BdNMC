@@ -42,6 +42,10 @@ int main() {
     detector_sphere sph(0.0, -1.9, 491.0, 5.0);
     detector_cuboid cub(0.0, -2.0, 500.0, 3.0, 3.0, 10.0, 0.0, 0.0, 0.0);
     detector_cuboid rot(0.5, -2.0, 500.0, 3.0, 4.0, 10.0, 0.3, 0.05, -0.2);
+    // cylinders: along the beam, tilted, and across the beam (the unit tests' three)
+    detector_cylinder cyl(0.0, -2.0, 500.0, 10.0, 3.0, 0.0, 0.0);
+    detector_cylinder cyt(0.5, -2.0, 500.0, 8.0, 2.5, 0.3, 0.5);
+    detector_cylinder cyx(0.0, -1.0, 500.0, 6.0, 2.0, pi / 2, 0.0);
     for (int k = 0; k < 2000; k++) {
         double px, py, pz;
         ray(k, 1.0 + 0.01 * k, px, py, pz);
@@ -50,6 +54,9 @@ int main() {
         std::printf("Ldet_sphere %.17g %.17g %.17g %.17g\n", px, py, pz, sph.Ldet(dm));
         std::printf("Ldet_cuboid %.17g %.17g %.17g %.17g\n", px, py, pz, cub.Ldet(dm));
         std::printf("Ldet_rotated %.17g %.17g %.17g %.17g\n", px, py, pz, rot.Ldet(dm));
+        std::printf("Ldet_cylinder %.17g %.17g %.17g %.17g\n", px, py, pz, cyl.Ldet(dm));
+        std::printf("Ldet_cylinder_tilted %.17g %.17g %.17g %.17g\n", px, py, pz, cyt.Ldet(dm));
+        std::printf("Ldet_cylinder_across %.17g %.17g %.17g %.17g\n", px, py, pz, cyx.Ldet(dm));
     }
     // Branching ratios (the Vnum normalisation).
     for (double mx : {0.001, 0.005, 0.02, 0.045}) {

@@ -327,6 +327,7 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
         "recoil_done": recoil_done, "e_finite": e_finite,
         # the checks of _check_batch, per block, so the host needs no per-row copy for them
         "recoil_ok": jnp.all(~row | recoil_done), "e_ok": jnp.all(~(row & (prob[safe] > 0)) | e_finite),
+        "ldet_ok": jnp.all(~jnp.concatenate([valid, valid]) | ~jnp.isnan(L)),
         "dm": cdm, "electron": e4, "recoil_dm": r4, "vertex": vtx,
         "parent": par[trial], "mediator": med[trial], "L": L[safe],
         "crossing": jnp.stack([ct_in, ct_out], axis=-1),  # stock's Particle::crossing (entry, exit); p x t is metres
@@ -352,7 +353,7 @@ CANDIDATE_KEYS = ("block", "trial", "slot", "prob", "u_acc", "ang_ok", "dm", "el
 # channel's rows carry all of these keys (_uniform)
 
 
-CHECK_KEYS = ("count", "parent_info", "prob_sum", "recoil_ok", "e_ok")  # per block; copied to the host every batch
+CHECK_KEYS = ("count", "parent_info", "prob_sum", "recoil_ok", "e_ok", "ldet_ok")  # per block; copied to the host every batch
 
 
 def _plan(n_trials, chans):
@@ -458,8 +459,8 @@ def _pass1(card_path, n_trials, seed, blocks, batch, cap, parent_sampler, host_k
 
 
 def _check_batch(ch, chunk, out, cap):
-    """Fail on a block whose parent or decay sampler did not fill it or exceeded its bar, whose recoil sampler ran
-    out of rounds, or with a non-finite recoil electron. Returns the valid-row mask (block, row)."""
+    """Fail on a block whose parent or decay sampler did not fill it or exceeded its bar, with an undefined detector
+    path length, whose recoil sampler ran out of rounds, or with a non-finite recoil electron. Returns the valid-row mask (block, row)."""
     pi_, counts = out["parent_info"], out["count"]
     rows = np.arange(cap) < counts[:, None]
 
@@ -472,6 +473,9 @@ def _check_batch(ch, chunk, out, cap):
     if "decay_filled" in pi_ and ((pi_["decay_filled"] != rng.BLOCK) | (pi_["decay_over_bar"] > 0)).any():
         raise RuntimeError(f"block {first((pi_['decay_filled'] != rng.BLOCK) | (pi_['decay_over_bar'] > 0))}: "
                            "off-shell (s, theta) sampler did not fill the block or exceeded its bar")
+    if not out["ldet_ok"].all():
+        # detector_cylinder::Ldet found more than two crossings (a ray on the rim within rounding): stock throws there
+        raise RuntimeError(f"block {first(~out['ldet_ok'])}: detector path length undefined (more than two crossings)")
     if not out["recoil_ok"].all():
         raise RuntimeError(f"block {first(~out['recoil_ok'])}: recoil sampler ran out of rounds")
     # ThetaEe's acos argument can round above 1 at the recoil endpoint (stock shares this and writes NaN).

@@ -1,7 +1,7 @@
 # V0 harness
 
 `v0_dump.cpp` links the stock `-O2` library and prints stock function values, with their inputs, at `%.17g`:
-`EeTMax`, `EeTMin`, `sigma2`, `dsigmadEe`, `ThetaEe`, `Ldet` (sphere, cuboid, rotated cuboid), the pi0 branching
+`EeTMax`, `EeTMin`, `sigma2`, `dsigmadEe`, `ThetaEe`, `Ldet` (sphere, cuboid, rotated cuboid, and cylinders along, tilted from and across the beam), the pi0 branching
 ratios, the Sanford-Wang density, the BMPT invariant cross section, and for proton brem `wpp`, `d2N_proton_brem_to_V`
 and `V_prod_rate` (the `Proton_Brem_Distribution` constructor also prints a bare `proton_brem` line, which the test
 ignores). `tests/test_v0.py` compares the JAX port with
