@@ -101,7 +101,10 @@ def test_cylinder_matches_independent_chord(args):
     L, t0, t1 = (np.asarray(a) for a in detector.ldet_cylinder(det, o, p))
     ref = tube(det.center, det.axis, det.radius, np.asarray(o), np.asarray(p))
     assert (L > 0).sum() > 1000 and (L == 0).sum() > 100
-    np.testing.assert_allclose(L, ref, rtol=1e-9, atol=1e-9)
+    # 10 nm: stock's side quadratic forms X = |b|^2 l.l - (b.l)^2, which cancels for rays near the axis (b_perp ~
+    # 0.01 |b|), so short side-clipped chords carry ~1e-9 m of its own rounding (the V0 test holds port = stock at
+    # 1e-9 m, same expression)
+    np.testing.assert_allclose(L, ref, rtol=1e-9, atol=1e-8)
     hit = L > 0
     np.testing.assert_allclose((t1 - t0)[hit] * np.linalg.norm(np.asarray(p)[hit], axis=1), L[hit], rtol=1e-12)
 
