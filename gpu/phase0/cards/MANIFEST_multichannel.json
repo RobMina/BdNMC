@@ -3258,5 +3258,75 @@
   "replica": 7,
   "seed": 2026113280,
   "max_trials": 10000000
+ },
+ {
+  "stem": "ref/mb_multi_m001",
+  "point": "mb_multi_m001",
+  "seed": 2026113281,
+  "samplesize": 1000000,
+  "max_trials": 2000000000
+ },
+ {
+  "stem": "ref/mb_multi_m005",
+  "point": "mb_multi_m005",
+  "seed": 2026113282,
+  "samplesize": 1000000,
+  "max_trials": 2000000000
+ },
+ {
+  "stem": "ref/mb_multi_m020",
+  "point": "mb_multi_m020",
+  "seed": 2026113283,
+  "samplesize": 1000000,
+  "max_trials": 2000000000
+ },
+ {
+  "stem": "ref/mb_multi_m045",
+  "point": "mb_multi_m045",
+  "seed": 2026113284,
+  "samplesize": 1000000,
+  "max_trials": 2000000000
+ },
+ {
+  "stem": "ref/he_multi_cuboid_m001",
+  "point": "he_multi_cuboid_m001",
+  "seed": 2026113285,
+  "samplesize": 1000000,
+  "max_trials": 400000000
+ },
+ {
+  "stem": "ref/he_multi_cuboid_m005",
+  "point": "he_multi_cuboid_m005",
+  "seed": 2026113286,
+  "samplesize": 1000000,
+  "max_trials": 400000000
+ },
+ {
+  "stem": "ref/he_multi_cuboid_m020",
+  "point": "he_multi_cuboid_m020",
+  "seed": 2026113287,
+  "samplesize": 1000000,
+  "max_trials": 400000000
+ },
+ {
+  "stem": "ref/he_multi_cuboid_m045",
+  "point": "he_multi_cuboid_m045",
+  "seed": 2026113288,
+  "samplesize": 1000000,
+  "max_trials": 400000000
+ },
+ {
+  "stem": "ref/mb_multi_closed_m300",
+  "point": "mb_multi_closed_m300",
+  "seed": 2026113289,
+  "samplesize": 1000000,
+  "max_trials": 2000000000
+ },
+ {
+  "stem": "ref/he_multi_closed_cuboid_m300",
+  "point": "he_multi_closed_cuboid_m300",
+  "seed": 2026113290,
+  "samplesize": 1000000,
+  "max_trials": 400000000
  }
 ]

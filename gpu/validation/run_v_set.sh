@@ -7,7 +7,8 @@
 # repeat. V_SET=brem runs the eight proton-brem points (v_config_brem.json), 2e7 trials each; V_SET=eta the eight
 # eta points (v_config_eta.json), 5e8 (mb) and 2e8 (he) trials each; V_SET=list the eight particle_list points
 # (v_config_list.json, lists from phase0/make_lists.py), 5e8 and 4e7; V_SET=offshell the eight off-shell pi0 points
-# (v_config_offshell.json), 5e8 and 4e7.
+# (v_config_offshell.json), 5e8 and 4e7; V_SET=multichannel the ten multi-channel points (v_config_multichannel.json),
+# 5e8 (mb) and 8e7 (he) trials each.
 set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out_dir=${V_OUT:-$root/validation/out/v}
@@ -32,6 +33,10 @@ case ${V_SET:-pi0} in
     offshell) specs="mb_offshell_m001:500000000 mb_offshell_m005:500000000 mb_offshell_m020:500000000
                      mb_offshell_m045:500000000 he_offshell_cuboid_m001:40000000 he_offshell_cuboid_m005:40000000
                      he_offshell_cuboid_m020:40000000 he_offshell_cuboid_m045:40000000" ;;
+    multichannel) specs="mb_multi_m001:500000000 mb_multi_m005:500000000 mb_multi_m020:500000000
+                         mb_multi_m045:500000000 he_multi_cuboid_m001:80000000 he_multi_cuboid_m005:80000000
+                         he_multi_cuboid_m020:80000000 he_multi_cuboid_m045:80000000
+                         mb_multi_closed_m300:500000000 he_multi_closed_cuboid_m300:80000000" ;;
     *) echo "unknown V_SET ${V_SET}"; exit 2 ;;
 esac
 for spec in $specs; do
