@@ -174,5 +174,16 @@ def test_cylinder_float32_on_the_rim(args):
                                                                    jnp.asarray(p, jnp.float32)))
     assert np.isfinite(L32).all() and (L32 >= 0).all()
     assert L32.max() <= math.hypot(2 * np.linalg.norm(a), 2 * det.radius) * (1 + 1e-5)
-    ref = tube(det.center, det.axis, det.radius, np.zeros((20000, 3)), p)
-    np.testing.assert_allclose(L32, ref, atol=2e-3)
+    # Within float32's rounding of the input: a ray turned by 2e-7 rad (a few float32 eps; ~1e-4 m at 500 m) changes
+    # a grazing chord by up to centimetres (sqrt(R^2 - w^2) near tangency), so the float32 chord must lie within the
+    # spread of the float64 chords of the turned rays, plus 1 mm.
+    refs = [tube(det.center, det.axis, det.radius, np.zeros((20000, 3)), p)]
+    for k in range(3):
+        for s in (-1.0, 1.0):
+            d = np.zeros(3)
+            d[k] = s * 2e-7
+            refs.append(tube(det.center, det.axis, det.radius, np.zeros((20000, 3)),
+                             p + d * np.linalg.norm(p, axis=1, keepdims=True)))
+    refs = np.array(refs)
+    assert (L32 >= refs.min(0) - 1e-3).all() and (L32 <= refs.max(0) + 1e-3).all()
+    np.testing.assert_allclose(np.median(np.abs(L32 - refs[0])), 0, atol=1e-4)
