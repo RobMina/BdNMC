@@ -200,3 +200,20 @@ def test_offshell(dump):
                                          offshell.mv_gamma(mv, mx, KAP, ALD)))
             ratio = rows[sel, 4] / shape
             np.testing.assert_allclose(ratio, ratio[0], rtol=1e-12)
+
+
+def test_vector_mesons(dump):
+    if "br_vector" not in dump:
+        pytest.skip("v0_dump.txt predates the vector-meson entries (rebuild the harness)")
+    from bdnmc_jax.constants import momega, mphi, mrho
+    rows = dump["br_vector"]
+    for col, (f, m) in enumerate(((branching.brrho_to_V, mrho), (branching.bromega_to_V, momega),
+                                  (branching.brphi_to_V, mphi)), start=2):
+        got = [f(mv, mx, KAP, ALD) for mv, mx in rows[:, :2]]
+        # the Breit-Wigner's m^2 - m_V^2 cancels near the resonance (rho: stock evaluates it at m_V = 0.77)
+        mv = np.full(len(rows), 0.77) if col == 2 else rows[:, 0]
+        close(got, rows[:, col], cond=(m * m + mv * mv) / np.maximum(np.abs(m * m - mv * mv), 1e-300))
+    close([branching.brV_to_dm_dm(mv, mx, KAP, ALD) for mv, mx in rows[:, :2]], rows[:, 5])
+    # the windows: omega and phi are zero outside +-0.1 and +-0.15 GeV, rho above 1.6 GeV
+    assert (rows[np.abs(rows[:, 0] - momega) > 0.1 + 1e-9, 3] == 0).all()
+    assert (rows[np.abs(rows[:, 0] - mphi) > 0.15 + 1e-9, 4] == 0).all() and (rows[rows[:, 0] > 1.6 + 1e-9, 2] == 0).all()

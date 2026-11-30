@@ -19,6 +19,9 @@ MASS_PION_NEUTRAL = 0.1349766
 MASS_PION_CHARGED = 0.13957018
 MASS_ETA = 0.547862
 MASS_KAON_CHARGED = 0.493677
+momega = 0.78265  # vector mesons (constants.h names)
+mrho = 0.77527
+mphi = 1.019461
 
 brpi0to2gamma = 0.98823
 bretato2gamma = 0.3941

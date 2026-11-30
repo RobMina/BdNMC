@@ -26,7 +26,7 @@ import numpy as np
 from . import (branching, brem, card as cardmod, decay, detector, electron, offshell, output, parents, particle_list,
                rng)
 from . import PRECISION
-from .constants import MASS_ELECTRON as Me, MASS_PION_NEUTRAL, MASS_ETA, pi, speed_of_light
+from .constants import MASS_ELECTRON as Me, MASS_PION_NEUTRAL, MASS_ETA, momega, mphi, mrho, pi, speed_of_light
 from .kinematics import momentum, phi, rotate_y, rotate_z, theta
 
 
@@ -46,14 +46,17 @@ class Channel:
     offshell: object = None  # offshell.OffShell when the meson decays through V* (meson and list kinds)
     decay_fmax: float = 0.0  # its bar
     mv_gamma: float = 0.0  # m_V Gamma_V in its propagator
+    # vector mesons (rho, omega, phi; meson and list kinds): the meson turns into V by mixing, V takes its momentum
+    # with mass m_V and decays to chi chi; no photon
+    mixing: bool = False
 
 
 # Masses, the sampler bars, Vnum, m_V Gamma_V and the list rows are traced leaves under jit (no recompile per mass,
 # goal P2); the name, the parent distribution (beam, target and the brem window; a list's path and length), the kind
-# and whether the decay is off-shell are static.
+# and whether the decay is off-shell or by mixing are static.
 jax.tree_util.register_dataclass(
     Channel, data_fields=["m_meson", "fmax", "vnum", "m_v", "m_dm", "rows", "decay_fmax", "mv_gamma"],
-    meta_fields=["name", "dist", "kind", "offshell"])
+    meta_fields=["name", "dist", "kind", "offshell", "mixing"])
 
 
 @lru_cache(maxsize=None)
@@ -66,6 +69,13 @@ PARENT_SAMPLERS = ("stock", "envelope")
 # Stock also accepts bmpt for eta and the K0 distributions for pi0; those pairs are not validated, so refused.
 MESONS = {"pi0_decay": (MASS_PION_NEUTRAL, branching.pi0_channel, ("pi0_sanfordwang", "bmpt")),
           "eta_decay": (MASS_ETA, branching.eta_channel, ("k0_sanfordwang", "bpmt_k0"))}
+# Vector mesons (Kinetic_Mixing.cpp:155-175; decay_gen_kinetic_mixing.cpp rho/omega/phi_decay_gen): the parent
+# distribution with the vector meson's mass (Dist->set_mass), then meson -> V by mixing. Stock accepts every
+# distribution; the port takes the ones validated with them.
+VECTORS = {"rho_decay": (mrho, branching.vector_channel(branching.brrho_to_V)),
+           "omega_decay": (momega, branching.vector_channel(branching.bromega_to_V)),
+           "phi_decay": (mphi, branching.vector_channel(branching.brphi_to_V))}
+MESONS |= {name: (m, br, ("pi0_sanfordwang", "bmpt")) for name, (m, br) in VECTORS.items()}
 
 
 class ClosedChannel(NotImplementedError):
@@ -125,10 +135,15 @@ def _channel(card, ch, parent_sampler):
     if ch.production_distribution not in dists + ("particle_list",):
         raise NotImplementedError(f"{ch.production_channel} with {ch.production_distribution}")
     br, off = channel_br(card.mass_v, card.mass_dm, card.epsilon, card.alpha_d)
-    if br <= 0:
-        raise ClosedChannel(f"{ch.production_channel} closed (2 m_chi > meson mass)")
+    if br <= 0:  # eta with 2 m_chi > m_eta; a vector meson outside its m_V window or with m_V <= 2 m_chi
+        raise ClosedChannel(f"{ch.production_channel} has branching ratio 0 at m_V {card.mass_v:g}, "
+                            f"m_chi {card.mass_dm:g}")
     dec = {}
-    if not branching.uses_on_shell_decay(off, card.mass_v, card.mass_dm, m_meson):
+    if ch.production_channel in VECTORS:
+        if parent_sampler != "stock":
+            raise NotImplementedError("parent_sampler 'envelope' is not validated for the vector mesons")
+        dec = {"mixing": True}
+    elif not branching.uses_on_shell_decay(off, card.mass_v, card.mass_dm, m_meson):
         osh = offshell.OffShell("pi0" if ch.production_channel == "pi0_decay" else "eta")
         mvg = offshell.mv_gamma(card.mass_v, card.mass_dm, card.epsilon, card.alpha_d)
         dec = {"offshell": osh, "decay_fmax": osh.find_fmax(card.mass_v, card.mass_dm, mvg), "mv_gamma": mvg}
@@ -243,8 +258,15 @@ def _recoil(sc, key, key_phi, dm, live, u_pos, t_in, t_out, origin=None, max_rou
 
 def _meson_decay(ch, key, par, n, pinfo):
     """meson -> gamma V(*) -> gamma chi chi for n parents: on-shell DecayDM, or the (s, theta) sampler and
-    DecayDM_Off_Shell (offshell.py). Returns (V, dm1, dm2, V mass or None); the off-shell sampler's diagnostics go
-    into `pinfo`."""
+    DecayDM_Off_Shell (offshell.py); for a vector meson, mixing (rho/omega/phi_decay_gen::GenDM: V takes the meson's
+    three-momentum with mass m_V, then TwoBodyDecay). Returns (V, dm1, dm2, V mass or None); the off-shell sampler's
+    diagnostics go into `pinfo`."""
+    if ch.mixing:
+        p3 = par[:, 1:]
+        med = jnp.concatenate([jnp.sqrt(ch.m_v ** 2 + jnp.sum(p3 * p3, axis=-1))[:, None], p3], axis=-1)
+        u = rng.uniform(key, rng.DECAY, (n, 2))
+        d1, d2 = decay.two_body(med, ch.m_v, ch.m_dm, ch.m_dm, u[:, 0], u[:, 1])
+        return med, d1, d2, None
     if ch.offshell is None:
         u = rng.uniform(key, rng.DECAY, (n, 4))
         return (*decay.decay_dm(par, ch.m_meson, ch.m_v, ch.m_dm, u[:, 0], u[:, 1], u[:, 2], u[:, 3]), None)

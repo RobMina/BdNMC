@@ -1,5 +1,6 @@
-"""Meson -> gamma V -> gamma chi chi branching ratios and the off-shell decision (stock src/branchingratios.cpp,
-src/decay_gen_kinetic_mixing.cpp, src/Integrator.cpp). Setup-time scalars, so plain Python floats.
+"""Meson -> gamma V -> gamma chi chi and vector meson -> V -> chi chi branching ratios and the off-shell decision
+(stock src/branchingratios.cpp, src/decay_gen_kinetic_mixing.cpp, src/Integrator.cpp). Setup-time scalars, so plain
+Python floats.
 
 `brpi0_to_gamma_dm_dm` integrates with stock's adaptive double-exponential rule at stock's settings (N=100,
 h=0.1, precision 1e-4), ported step for step: its result is the `Vnum` normalisation, so the port must reproduce
@@ -8,7 +9,7 @@ stock's number, not the exact integral.
 import math
 
 from .constants import (MASS_ELECTRON, MASS_ETA, MASS_MUON, MASS_PION_NEUTRAL as mpi0, alphaEM, bretato2gamma,
-                        brpi0to2gamma, pi)
+                        brpi0to2gamma, momega, mphi, mrho, pi)
 
 meta = MASS_ETA
 DDMAX = 20
@@ -47,6 +48,55 @@ def brV_to_dm_dm(mv, mx, kappa, alphaD):
     if mv <= 2 * mx:
         return 0.0
     return GammaV_to_dm_dm(mv, mx, kappa, alphaD) / GammaV(mv, mx, kappa, alphaD)
+
+
+# Vector mesons rho, omega, phi -> V by mixing (branchingratios.cpp): the meson's e+e- width scaled by kappa^2 and a
+# Breit-Wigner in m_V. rho uses its value at m_V = 0.77 times a fixed line shape (rhofunc); omega and phi are zero
+# outside +-0.1 and +-0.15 GeV of the meson mass.
+Br_phi_to_e_e = 2.9e-4
+Br_rho_to_e_e = 4.72e-5
+Br_omega_to_e_e = 7.28e-5
+
+
+def _vector_bw(m_meson, br_ee, mv, mx, kappa, alphaD):
+    return (3.0 * kappa ** 2 / alphaEM * br_ee * m_meson ** 3 * GammaV_to_dm_dm(mv, mx, kappa, alphaD)
+            / ((m_meson ** 2 - mv * mv) ** 2 + (mv * GammaV(mv, mx, kappa, alphaD)) ** 2))
+
+
+def rhofunc(x):
+    if x < 0.77:
+        return math.exp(-14 * (0.77 - x))
+    return math.exp(20 * (0.77 - x))
+
+
+def brrho_to_V_1(mv, mx, kappa, alphaD):
+    return _vector_bw(mrho, Br_rho_to_e_e, mv, mx, kappa, alphaD)
+
+
+def brrho_to_V(mv, mx, kappa, alphaD):
+    if mv > 1.6:
+        return 0.0
+    return brrho_to_V_1(0.77, mx, kappa, alphaD) * rhofunc(mv)
+
+
+def bromega_to_V(mv, mx, kappa, alphaD):
+    if mv - momega > 0.1 or momega - mv > 0.1:
+        return 0.0
+    return _vector_bw(momega, Br_omega_to_e_e, mv, mx, kappa, alphaD)
+
+
+def brphi_to_V(mv, mx, kappa, alphaD):
+    if mv - mphi > 0.15 or mphi - mv > 0.15:
+        return 0.0
+    return _vector_bw(mphi, Br_phi_to_e_e, mv, mx, kappa, alphaD)
+
+
+def vector_channel(br_meson_to_V):
+    """{rho,omega,phi}_decay_gen::Evaluate_Branching_Ratio: br(meson -> V) x br(V -> chi chi), and never off-shell
+    in the port's sense (the V is made with mass m_V and the meson's momentum; stock's OFF_SHELL flag is unused)."""
+    def channel(mv, mx, kappa, alphaD):
+        return br_meson_to_V(mv, mx, kappa, alphaD) * brV_to_dm_dm(mv, mx, kappa, alphaD), False
+    return channel
 
 
 def d2brpi0_to_gamma_dm_dm(mv, mx, kappa, alphaD, s, theta):

@@ -124,5 +124,15 @@ int main() {
                                 : d2brpi0_to_gamma_dm_dm(o.mv, o.mx, kap, alD, s, th));
             }
     }
+    // vector mesons: br(meson -> V) on an m_V grid across their windows (and outside), at m_chi = m_V / 3 and at
+    // m_chi 5 MeV, with br(V -> chi chi) at the same points
+    for (int i = 0; i <= 80; i++) {
+        double mvv = 0.2 + 1.6 * i / 80.0;
+        for (double mxx : {mvv / 3.0, 0.005}) {
+            std::printf("br_vector %.17g %.17g %.17g %.17g %.17g %.17g\n", mvv, mxx, brrho_to_V(mvv, mxx, kap, alD),
+                        bromega_to_V(mvv, mxx, kap, alD), brphi_to_V(mvv, mxx, kap, alD),
+                        brV_to_dm_dm(mvv, mxx, kap, alD));
+        }
+    }
     return 0;
 }
