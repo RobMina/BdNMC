@@ -5,8 +5,8 @@ G1 A100 node) are described in [test-environments.md](test-environments.md); thr
 [gpu-performance.md](gpu-performance.md).
 
 **Status (2026-11-30).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
-`DecayDM` and off-shell `DecayDM_Off_Shell`, and proton bremsstrahlung (`V_decay` with `proton_brem`); sphere and
-cuboid detectors; `NCE_electron`; one or several production channels per card; rho, omega and phi decays.
+`DecayDM` and off-shell `DecayDM_Off_Shell`, and proton bremsstrahlung (`V_decay` with `proton_brem`); sphere,
+cylinder and cuboid detectors; `NCE_electron`; one or several production channels per card; rho, omega and phi decays.
 - **pi0, `parent_sampler="stock"`** (the default) passes V0, V1 and V2 on CPU (L1) and on an A100 (G1).
 - **pi0, `parent_sampler="envelope"`** is validated on G1 under a pre-declared repeat rule, after failing V2 once
   (see [below](#the-envelope-sampler)).
@@ -30,7 +30,9 @@ cuboid detectors; `NCE_electron`; one or several production channels per card; r
   the pre-declared rule it is not a validated configuration ([below](#float32)). It is nevertheless the default
   since `3c54e7e`, by the user's decision; `BDNMC_JAX_PRECISION=float64` selects the validated configuration.
 - **All V1/V2 results above are float64** (set explicitly in the validation jobs).
-- **Not validated yet:** other detectors, signals and models ([list](#not-validated-yet)).
+- **Cylinder detectors** (along, tilted from and across the beam) pass V1 and V2 on G2 in float64 at the first
+  attempt, and in float32 after one fix to its rim handling ([below](#cylinder-detector), 2026-11-30).
+- **Not validated yet:** other signals and models, and some card options ([list](#not-validated-yet)).
 - **Event output** (text and HDF5) is tested for format and content ([Unit tests](#unit-tests)); it does not change
   the physics.
 
@@ -542,6 +544,61 @@ before the first comparison): criteria copied unchanged from `v_config.json`. m_
 - **V0:** the three branching ratios on an m_V grid (`br_vector` in `v0_dump.cpp`). CI builds the harness and
   checks them; a committed `v0_dump.txt` from before these entries skips the test.
 
+### Cylinder detector
+
+`detector cylinder` (`detector_cylinder::Ldet`). Stock collects the crossing parameters t > 0 in a fixed order: the
+two circular faces (when the ray is not parallel to them and meets them within the radius), then, while fewer than
+two are found, the two roots of the side quadratic whose axial coordinate is strictly inside the faces. Two
+crossings give the chord; one (a ray that starts inside) gives entry 0 and the crossing as exit; more than two make
+stock throw, which ends the run (only on the rim, within rounding).
+- **float64:** stock's algorithm, step for step; more than two crossings are refused (the run raises).
+- **float32:** the chord as the intersection of the slab between the faces and the infinite tube, clipped at t = 0.
+  Stock's count is not usable there: its face and side tests round differently near the rim, so a rim point can be
+  counted twice (three crossings) or by neither test (one crossing, read as a ray from inside: a path from the
+  origin, hundreds of metres). The tube interval is computed from the components perpendicular to the axis, since
+  stock's quadratic cancels terms of order (|o| |l|)^2.
+
+`gpu/validation/v_config_cylinder.json` (written by `phase0/make_cylinder_cards.py --freeze` after a rate probe,
+before the first comparison): criteria copied unchanged from `v_config.json`. Each point is a validated card with
+only its detector block replaced, so the comparison tests the cylinder alone.
+
+| Point | From | Cylinder (centre; length, radius; det-theta, det-phi) |
+|---|---|---|
+| `mb_pi0_cyl` | `mb_pi0_m005` (pi0_sanfordwang) | along the beam: (0, -1.9, 491) m; 10, 5 m |
+| `he_pi0_cyl_tilted` | `he_pi0_cuboid_m005` (bmpt) | tilted: (0.5, -2, 500) m; 8, 2.5 m; 0.3, 0.5 |
+| `he_brem_cyl_across` | `he_brem_cuboid_m005` (proton brem) | across the beam: (0, -1, 500) m; 6, 2 m; pi/2, 0 |
+| `mb_brem_cyl` | `mb_brem_m005` (proton brem) | as `mb_pi0_cyl` |
+| `he_list_cyl` | `he_list_cuboid_m005` (particle list with positions) | along the beam: (0, -2, 500) m; 10, 3 m |
+
+- **Port runs:** 2e9 trials at `mb_pi0_cyl`, 8e7 at the others (`V_SET=cylinder`), float64 and float32, on G2.
+- **References:** 5e5 electrons per point, split into 8 parts (`mb_pi0_cyl`) or 4, and 8 weighted replicas per
+  point, on C1. The cylinders accept 1.1e-3 (`mb_pi0_cyl`) to 0.17 (`he_brem_cyl_across`) per trial, so few parts
+  were needed.
+
+| Configuration | Env | Commit | V1: max \|pull\| / mean pull / chi2 p | V2: KS p / min p / max tail pull | Result |
+|---|---|---|---|---|---|
+| float64 | G2 | `193daab` | 2.71 / +0.55 / 0.17 | 0.35 / 0.0072 / 2.36 | **pass** |
+| float32, first attempt | G2 | `193daab` | | | **stopped**: three crossings in one shard |
+| float32 | G2 | `1734e7c` | 1.96 / +0.39 / 0.42 | 0.44 / 0.00061 / 2.88 | **pass** |
+| float32 against float64 | G2 | `1734e7c` | 1.21 / +0.01 / 0.84 | 0.52 / 0.0014 / 2.23 | **pass** |
+
+- **The float32 first attempt** stopped in one shard of `he_pi0_cyl_tilted`: a ray met the boundary three times,
+  which the port (as stock) refuses. That is the rim inconsistency above, which float64 does not reach in practice.
+  `1734e7c` replaced the float32 branch by the interval form; the float64 code is unchanged, so its run and the
+  stock references were kept and only float32 was rerun.
+- **Per point (float64):** port / stock weighted - 1 within -0.02 % and +0.08 %; the largest pull is `mb_brem_cyl`,
+  +2.71 (+0.077 %, where stock's replica spread is 0.007 %). float32: within -0.03 % and +0.09 %.
+- **V2:** no histogram failed closed; 4 of 70 p-values below 0.05 (3.5 expected), 1 below 0.01 (0.7), in both
+  precisions. The lowest is `vertex_z` at `he_list_cyl` (float64 0.0072, float32 0.00061, the same port seeds):
+  its per-bin pulls (`validation/v2_bins.py`) are scattered over the whole detector length, largest -3.3 at 500.8 m,
+  with no pattern at the faces, and float32 repeats float64's pattern bin for bin.
+- **Secondary:** within its tolerance at every point (stock unweighted 0.01-0.89 % above the port's weighted `se`).
+  The vector-meson set, with 40-80 small parts per point, missed it everywhere; with 4-8 large parts the running-pMax
+  bias of stock's unweighted `se` is small, as expected.
+- **V0:** `Ldet` for the three unit-test cylinders on the 2,000 V0 rays (`Ldet_cylinder*` in `v0_dump.cpp`), within
+  1e-9 m of stock. CI builds the harness and checks them; a committed `v0_dump.txt` from before these entries skips
+  the test.
+
 ### V1 and V2 on a V100
 
 The five V sets rerun unchanged (same points, trials and seeds, frozen configs; commit `51d982f`, float64, stock
@@ -714,5 +771,5 @@ copied into that job's code tree.
 - the envelope sampler with off-shell decays or with `particle_list` (not run), and the brem envelope in float32;
 - off-shell eta decay in V1/V2 (only pi0 has reference points);
 - V2 of the parent histograms for `particle_list` (see [above](#particle_list));
-- cylinder detectors, timing cuts, `dist_mod`, signal channels other than `NCE_electron`, and models other than
+- timing cuts, `dist_mod`, signal channels other than `NCE_electron`, and models other than
   `Dark_Photon`.
