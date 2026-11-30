@@ -83,6 +83,12 @@ def test_the_list_card_leaves_phi_out_and_runs_rho_and_omega():
         p = np.asarray(c["parent"][c["channel"] == i], dtype=float)
         if len(p):  # the list rows' energy is recomputed with the vector meson's mass
             np.testing.assert_allclose(p[:, 0] ** 2 - (p[:, 1:] ** 2).sum(1), MASS[name] ** 2, rtol=1e-6)
+    # stock's vector GenDM never links the V to the meson: the DM start at (0, 0, 0, 0) although the list gives the
+    # meson a position (kept in `origin`, written on the meson line)
+    live = c["prob"] > 0
+    vtx, dm = np.asarray(c["vertex"][live], dtype=float), np.asarray(c["dm"][live], dtype=float)
+    assert (np.abs(np.asarray(c["origin"])[:, :3]).max(axis=1) > 0).any()
+    np.testing.assert_allclose(np.cross(vtx[:, :3], dm[:, 1:]), 0, atol=1e-6 * np.abs(vtx[:, :3]).max() * np.abs(dm).max())
 
 
 @pytest.mark.parametrize("change", [("production_distribution bmpt", "production_distribution bpmt_k0"),

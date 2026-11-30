@@ -155,14 +155,17 @@ def write_text(res, path, summary_path=None, run=None):
             head = f"event {event[i]}" + (f" {_g10(c['prob'][r0])}" if res.get("weighted") else "")
             lines = [head + "\n"]
             o = tuple(c["origin"][r0]) if "origin" in c else zero4
-            parent = parents[int(c["channel"][r0])] if "channel" in c else parents[0]
+            ci = int(c["channel"][r0]) if "channel" in c else 0
+            parent = parents[ci]
             if parent is not None:
                 lines.append(_particle(parent[0], c["parent"][r0], parent[1], o, o))
+            # vector mesons: the V and its DM start at (0, 0, 0, 0) whatever the meson's position (pipeline._block)
+            od = zero4 if chans[ci].get("mixing") else o
             m_v = c["med_mass"][r0] if "med_mass" in c else card.mass_v  # off-shell: Set_Mass(sqrt(s))
-            lines.append(_particle("V", c["mediator"][r0], m_v, o, o))
+            lines.append(_particle("V", c["mediator"][r0], m_v, od, od))
             for r in rows[i:j]:
                 v = tuple(c["vertex"][r])
-                lines.append(_particle("DM", c["dm"][r], card.mass_dm, o, v, tuple(c["crossing"][r])))
+                lines.append(_particle("DM", c["dm"][r], card.mass_dm, od, v, tuple(c["crossing"][r])))
                 lines.append(_particle("Recoil_DM", c["recoil_dm"][r], card.mass_dm, v, zero4))
                 lines.append(_particle("electron", c["electron"][r], MASS_ELECTRON, v, zero4))
             lines.append(f"endevent {event[i]}\n\n")

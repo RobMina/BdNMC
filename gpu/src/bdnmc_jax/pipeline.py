@@ -296,8 +296,12 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
         med, d1, d2, m_med = _meson_decay(ch, key, par, n, pinfo)
     valid = jnp.arange(n) < n_valid
     dm = jnp.concatenate([d1, d2])  # candidate slot = dm index * n + trial index
-    origin2 = None if origin is None else jnp.concatenate([origin, origin])
-    L, t_in, t_out = detector.ldet(det, jnp.zeros((2 * n, 3)) if origin is None else origin2[:, :3], dm[:, 1:])
+    # The DM start at the parent's origin, except for the vector mesons: their GenDM makes the V as a new Particle
+    # at (0, 0, 0, 0) and never links it to the meson, so TwoBodyDecay's Link_Particles puts the DM at the V's (zero)
+    # position, also with particle_list_position (stock behaviour, kept; the meson line keeps the list position).
+    dm_origin = None if ch.mixing else origin
+    origin2 = None if dm_origin is None else jnp.concatenate([dm_origin, dm_origin])
+    L, t_in, t_out = detector.ldet(det, jnp.zeros((2 * n, 3)) if dm_origin is None else origin2[:, :3], dm[:, 1:])
     hit = (L > 0) & jnp.concatenate([valid, valid])
     if ch.kind == "brem":
         # V_decay_gen::GenDM tests `det_int(dm1) > 0 || det_int(dm2) > 0`: the second DM is kept only when the
@@ -313,7 +317,7 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
     live = prob[safe] > 0
     e4, r4, vtx, ang_ok, recoil_done = _recoil(sc, jax.random.fold_in(key, rng.RECOIL),
                                                jax.random.fold_in(key, rng.RECOIL_PHI), cdm, live, u_pos, ct_in, ct_out,
-                                               None if origin is None else origin2[safe])
+                                               None if dm_origin is None else origin2[safe])
     trial = safe % n
     e_finite = jnp.isfinite(e4).all(axis=-1)
     row = jnp.arange(cap) < count
@@ -328,7 +332,7 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
         "crossing": jnp.stack([ct_in, ct_out], axis=-1),  # stock's Particle::crossing (entry, exit); p x t is metres
     }
     if origin is not None:
-        out["origin"] = origin[trial]  # parent origin = V origin = DM origin (x, y, z, t)
+        out["origin"] = origin[trial]  # parent origin = V origin = DM origin (x, y, z, t); vector mesons: parent only
     if m_med is not None:
         out["med_mass"] = m_med[trial]  # off-shell: the V* mass sqrt(s)
     return out
@@ -484,8 +488,9 @@ def _result(card_path, run, n_trials, batch, parent_sampler, stats, cat):
     for g in run["blocks"]:
         trials_c[plan[g][0]] += plan[g][2]
     channels = [{"production_channel": "V_decay" if ch.kind == "brem" else ch.name, "name": ch.name,
-                 "kind": ch.kind, "vnum": ch.vnum, "trials": t, "n_hits": s["n_hits"], "prob_sum": s["prob_sum"],
-                 "parent_over_bar": s["over_bar"]} for ch, t, s in zip(chans, trials_c, stats["channels"])]
+                 "kind": ch.kind, "mixing": ch.mixing, "vnum": ch.vnum, "trials": t, "n_hits": s["n_hits"],
+                 "prob_sum": s["prob_sum"], "parent_over_bar": s["over_bar"]}
+                for ch, t, s in zip(chans, trials_c, stats["channels"])]
     return {"card": str(card_path), "seed": run["seed"], "n_trials": n_trials,
             "blocks": [run["blocks"].start, run["blocks"].stop], "trials": sum(trials_c), "n_hits": stats["n_hits"],
             "prob_sum": stats["prob_sum"], "parent_over_bar": stats["over_bar"], "vnum": sum(ch.vnum for ch in chans),
