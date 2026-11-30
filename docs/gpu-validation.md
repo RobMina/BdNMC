@@ -6,7 +6,7 @@ G1 A100 node) are described in [test-environments.md](test-environments.md); thr
 
 **Status (2026-11-30).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
 `DecayDM` and off-shell `DecayDM_Off_Shell`, and proton bremsstrahlung (`V_decay` with `proton_brem`); sphere and
-cuboid detectors; `NCE_electron`; one or several production channels per card.
+cuboid detectors; `NCE_electron`; one or several production channels per card; rho, omega and phi decays.
 - **pi0, `parent_sampler="stock"`** (the default) passes V0, V1 and V2 on CPU (L1) and on an A100 (G1).
 - **pi0, `parent_sampler="envelope"`** is validated on G1 under a pre-declared repeat rule, after failing V2 once
   (see [below](#the-envelope-sampler)).
@@ -20,6 +20,8 @@ cuboid detectors; `NCE_electron`; one or several production channels per card.
   Its V0 entries (pi0 and eta) pass.
 - **Several production channels in one card** (pi0 + eta + brem, and eta + brem with eta closed) pass V1 and V2
   on G2 at the first attempt, in float64 and in float32 ([below](#several-production-channels), 2026-11-30).
+- **Vector mesons** (`rho_decay`, `omega_decay`, `phi_decay`; bmpt, Sanford-Wang and particle_list parents) pass V1
+  and V2 on G2 in float64 and float32, after one fix found by the first comparison ([below](#vector-mesons), 2026-12-01).
 - **On a V100** (G2, float64, stock sampler) pi0, brem, eta and off-shell pass V1 and V2 again, and `particle_list`
   gives the same V1 pass and parent-only V2 failure ([below](#v1-and-v2-on-a-v100)).
 - **float32** (`BDNMC_JAX_PRECISION=float32`, for GPUs without fast float64), with four float32-safe rewrites, agrees
@@ -488,6 +490,57 @@ Per point, V1 (float64):
   rounds up on its own, so the last 27-59 thousand trials of each three-channel point were missing. `compare_v.py`
   refuses such a set. The blocks were run as a fifth shard per point, and `run_v_set.sh` now asks
   `pipeline.n_blocks`.
+
+### Vector mesons
+
+`rho_decay`, `omega_decay`, `phi_decay` (`{rho,omega,phi}_decay_gen`). The meson turns into the V by mixing: V takes
+the meson's three-momentum with mass m_V, and decays to two DM (TwoBodyDecay); both DM are tested. Vnum = br(meson
+-> V) x br(V -> chi chi) x POT x `meson_per_pi0` x `pi0_per_POT`.
+
+`gpu/validation/v_config_vector.json` (written by `phase0/make_vector_cards.py --freeze` after a rate probe,
+before the first comparison): criteria copied unchanged from `v_config.json`. m_chi = m_V / 3 throughout.
+
+| Points | Parents | m_V (GeV) |
+|---|---|---|
+| `he_rho_cuboid` | bmpt, 120 GeV on carbon, cuboid | 0.45, 0.77, 1.10 |
+| `he_omega_cuboid` | bmpt, 120 GeV on carbon, cuboid | 0.74, 0.82 |
+| `he_phi_cuboid` | bmpt, 120 GeV on carbon, cuboid | 0.95, 1.10 |
+| `mb_rho`, `mb_omega`, `mb_phi` | pi0_sanfordwang, sphere | 0.77, 0.78, 1.02 |
+| `he_vec_list_cuboid` | particle_list (`he_list_cuboid`, with positions), rho + omega + phi in one card | 0.80 (phi is outside its window: closed) |
+
+- **Port runs:** 8e7 trials per `he` point, 2e9 per `mb` point (`V_SET=vector`), float64 and float32, on G2.
+- **References:** split unweighted references, 40 parts per `he` point (5e5 electrons) and 80 per `mb` point (1e5
+  electrons: these accept 2-3e-5 per trial, so 1e6 would take stock about 46 core-hours per point), and 8 weighted
+  replicas per point, on C1.
+
+| Configuration | Env | Commit | V1: max \|pull\| / mean pull / chi2 p | V2: KS p / min p / max tail pull | Result |
+|---|---|---|---|---|---|
+| float64, first attempt | G2 | `386a902` | 52.4 / +4.69 / 0.00 | 0.09 / 0 / 1.78 | **fail** at `he_vec_list_cuboid` |
+| float64 | G2 | `4b527ec` (list point; the others unchanged) | 1.36 / -0.14 / 0.76 | 0.38 / 0.0017 / 1.78 | **pass** |
+| float32 | G2 | `4b527ec` (list point) | 1.56 / +0.10 / 0.83 | 0.36 / 0.0045 / 2.68 | **pass** |
+| float32 against float64 | G2 | | 2.30 / +0.23 / 0.81 | 0.76 / 0.00014 / 2.09 | **pass** |
+
+- **The first attempt** failed at the particle-list point: the port was 9.0 % above stock (pull +52) and its V2
+  failed, while the ten points with analytic parents passed (max |pull| 1.36).
+  - **Cause:** stock's vector generators make the V as a new particle at (0, 0, 0, 0) and never link it to the
+    meson, so TwoBodyDecay's `Link_Particles` starts the DM at the V's zero position. The DM of a vector meson
+    therefore leave from the origin even with `particle_list_position true`; only the meson line carries the list
+    position. The port had started them at the list position, as pi0 and eta (whose generators do pass it on) do.
+  - **Fix:** `4b527ec` reproduces stock. Only the list point runs through the changed code, so it alone was rerun
+    (the earlier shards are kept beside the set); the criteria are unchanged.
+- **Per point (float64, after the fix):** port / stock weighted - 1 within -0.82 % and +0.17 % (`mb_phi` -0.82 %,
+  pull -1.23); the list point -0.12 % (pull -0.71).
+- **V2:** no histogram failed closed. float64 7 of 154 p-values below 0.05 (7.7 expected), 3 below 0.01 (1.5).
+  float32 against stock 14 and 3; float32 against float64 5 and 2.
+- **Secondary:** outside at every point. The port is 2.6-3.5 % below stock unweighted `se` at the `he` points and
+  4.7-6.3 % at the `mb` points, while its weighted `se` matches stock weighted within 0.3 % (`mb_phi` 0.8 %). The
+  excess is therefore stock's own: the running-pMax bias of unweighted `se`, large here because the references are
+  split into many small parts (12,500 events per `he` part, 1,250 per `mb` part), each from its own 1000-DM burn-in.
+  Not a pass criterion.
+- **Kinematics shared:** rho and phi at the same m_V give the same events for the same seed, because the V takes
+  only the meson's momentum and BMPT draws the same momenta; only Vnum differs.
+- **V0:** the three branching ratios on an m_V grid (`br_vector` in `v0_dump.cpp`). CI builds the harness and
+  checks them; a committed `v0_dump.txt` from before these entries skips the test.
 
 ### V1 and V2 on a V100
 
