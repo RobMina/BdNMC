@@ -486,15 +486,15 @@
   "max_trials": 10000000
  },
  {
-  "stem": "ref/he_rho_cuboid_mv1200",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref/he_rho_cuboid_mv1100",
+  "point": "he_rho_cuboid_mv1100",
   "seed": 2026120159,
   "samplesize": 1000000,
   "max_trials": 400000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p00",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p00",
+  "point": "he_rho_cuboid_mv1100",
   "part": 0,
   "n_parts": 20,
   "seed": 2026120160,
@@ -502,8 +502,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p01",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p01",
+  "point": "he_rho_cuboid_mv1100",
   "part": 1,
   "n_parts": 20,
   "seed": 2026120161,
@@ -511,8 +511,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p02",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p02",
+  "point": "he_rho_cuboid_mv1100",
   "part": 2,
   "n_parts": 20,
   "seed": 2026120162,
@@ -520,8 +520,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p03",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p03",
+  "point": "he_rho_cuboid_mv1100",
   "part": 3,
   "n_parts": 20,
   "seed": 2026120163,
@@ -529,8 +529,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p04",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p04",
+  "point": "he_rho_cuboid_mv1100",
   "part": 4,
   "n_parts": 20,
   "seed": 2026120164,
@@ -538,8 +538,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p05",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p05",
+  "point": "he_rho_cuboid_mv1100",
   "part": 5,
   "n_parts": 20,
   "seed": 2026120165,
@@ -547,8 +547,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p06",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p06",
+  "point": "he_rho_cuboid_mv1100",
   "part": 6,
   "n_parts": 20,
   "seed": 2026120166,
@@ -556,8 +556,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p07",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p07",
+  "point": "he_rho_cuboid_mv1100",
   "part": 7,
   "n_parts": 20,
   "seed": 2026120167,
@@ -565,8 +565,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p08",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p08",
+  "point": "he_rho_cuboid_mv1100",
   "part": 8,
   "n_parts": 20,
   "seed": 2026120168,
@@ -574,8 +574,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p09",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p09",
+  "point": "he_rho_cuboid_mv1100",
   "part": 9,
   "n_parts": 20,
   "seed": 2026120169,
@@ -583,8 +583,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p10",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p10",
+  "point": "he_rho_cuboid_mv1100",
   "part": 10,
   "n_parts": 20,
   "seed": 2026120170,
@@ -592,8 +592,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p11",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p11",
+  "point": "he_rho_cuboid_mv1100",
   "part": 11,
   "n_parts": 20,
   "seed": 2026120171,
@@ -601,8 +601,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p12",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p12",
+  "point": "he_rho_cuboid_mv1100",
   "part": 12,
   "n_parts": 20,
   "seed": 2026120172,
@@ -610,8 +610,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p13",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p13",
+  "point": "he_rho_cuboid_mv1100",
   "part": 13,
   "n_parts": 20,
   "seed": 2026120173,
@@ -619,8 +619,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p14",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p14",
+  "point": "he_rho_cuboid_mv1100",
   "part": 14,
   "n_parts": 20,
   "seed": 2026120174,
@@ -628,8 +628,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p15",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p15",
+  "point": "he_rho_cuboid_mv1100",
   "part": 15,
   "n_parts": 20,
   "seed": 2026120175,
@@ -637,8 +637,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p16",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p16",
+  "point": "he_rho_cuboid_mv1100",
   "part": 16,
   "n_parts": 20,
   "seed": 2026120176,
@@ -646,8 +646,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p17",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p17",
+  "point": "he_rho_cuboid_mv1100",
   "part": 17,
   "n_parts": 20,
   "seed": 2026120177,
@@ -655,8 +655,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p18",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p18",
+  "point": "he_rho_cuboid_mv1100",
   "part": 18,
   "n_parts": 20,
   "seed": 2026120178,
@@ -664,8 +664,8 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_s/he_rho_cuboid_mv1200_p19",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_s/he_rho_cuboid_mv1100_p19",
+  "point": "he_rho_cuboid_mv1100",
   "part": 19,
   "n_parts": 20,
   "seed": 2026120179,
@@ -673,57 +673,57 @@
   "max_trials": 20000000
  },
  {
-  "stem": "ref_w/he_rho_cuboid_mv1200_r0",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_w/he_rho_cuboid_mv1100_r0",
+  "point": "he_rho_cuboid_mv1100",
   "replica": 0,
   "seed": 2026120180,
   "max_trials": 10000000
  },
  {
-  "stem": "ref_w/he_rho_cuboid_mv1200_r1",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_w/he_rho_cuboid_mv1100_r1",
+  "point": "he_rho_cuboid_mv1100",
   "replica": 1,
   "seed": 2026120181,
   "max_trials": 10000000
  },
  {
-  "stem": "ref_w/he_rho_cuboid_mv1200_r2",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_w/he_rho_cuboid_mv1100_r2",
+  "point": "he_rho_cuboid_mv1100",
   "replica": 2,
   "seed": 2026120182,
   "max_trials": 10000000
  },
  {
-  "stem": "ref_w/he_rho_cuboid_mv1200_r3",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_w/he_rho_cuboid_mv1100_r3",
+  "point": "he_rho_cuboid_mv1100",
   "replica": 3,
   "seed": 2026120183,
   "max_trials": 10000000
  },
  {
-  "stem": "ref_w/he_rho_cuboid_mv1200_r4",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_w/he_rho_cuboid_mv1100_r4",
+  "point": "he_rho_cuboid_mv1100",
   "replica": 4,
   "seed": 2026120184,
   "max_trials": 10000000
  },
  {
-  "stem": "ref_w/he_rho_cuboid_mv1200_r5",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_w/he_rho_cuboid_mv1100_r5",
+  "point": "he_rho_cuboid_mv1100",
   "replica": 5,
   "seed": 2026120185,
   "max_trials": 10000000
  },
  {
-  "stem": "ref_w/he_rho_cuboid_mv1200_r6",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_w/he_rho_cuboid_mv1100_r6",
+  "point": "he_rho_cuboid_mv1100",
   "replica": 6,
   "seed": 2026120186,
   "max_trials": 10000000
  },
  {
-  "stem": "ref_w/he_rho_cuboid_mv1200_r7",
-  "point": "he_rho_cuboid_mv1200",
+  "stem": "ref_w/he_rho_cuboid_mv1100_r7",
+  "point": "he_rho_cuboid_mv1100",
   "replica": 7,
   "seed": 2026120187,
   "max_trials": 10000000

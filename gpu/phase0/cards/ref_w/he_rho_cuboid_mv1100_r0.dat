@@ -1,8 +1,8 @@
 # Vector-meson generic card (rho_decay, bmpt), make_vector_cards.py from he_pi0_cuboid_m005.dat.
 model Dark_Photon
 epsilon 1e-3
-dark_matter_mass 0.4
-dark_photon_mass 1.2
+dark_matter_mass 0.3666666667
+dark_photon_mass 1.1
 alpha_D 0.1
 POT 1e20
 pi0_per_POT 2.0

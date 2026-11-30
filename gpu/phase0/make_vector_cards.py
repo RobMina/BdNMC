@@ -27,7 +27,7 @@ CARDS = HERE / "cards"
 MESON_PER_PI0 = {"rho": 0.1, "omega": 0.1, "phi": 0.01}
 # point -> (source card, parent distribution, mesons, m_V GeV)
 POINTS = {}
-for mv in (0.45, 0.77, 1.2):
+for mv in (0.45, 0.77, 1.10):  # not higher: stock evaluates rho at m_V 0.77, so rho is closed once 2 m_chi >= 0.77
     POINTS[f"he_rho_cuboid_mv{round(mv * 1000):04d}"] = ("he_pi0_cuboid_m005", "bmpt", ("rho",), mv)
 for mv in (0.74, 0.82):
     POINTS[f"he_omega_cuboid_mv{round(mv * 1000):04d}"] = ("he_pi0_cuboid_m005", "bmpt", ("omega",), mv)

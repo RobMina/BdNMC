@@ -36,6 +36,8 @@ def test_windows_and_line_shapes():
     r = branching.brrho_to_V(0.77, mx, kap, ald)
     assert branching.brrho_to_V(0.67, mx, kap, ald) == pytest.approx(r * np.exp(-1.4), rel=1e-14)
     assert branching.brrho_to_V(0.87, mx, kap, ald) == pytest.approx(r * np.exp(-2.0), rel=1e-14)
+    # stock's quirk, kept: rho is evaluated at m_V 0.77, so it is 0 once 2 m_chi >= 0.77 whatever m_V is
+    assert branching.brrho_to_V(1.2, 0.4, kap, ald) == 0 and branching.brV_to_dm_dm(1.2, 0.4, kap, ald) > 0
     # the channel's ratio includes V -> chi chi, which is 0 for m_V <= 2 m_chi
     assert branching.vector_channel(branching.brphi_to_V)(1.0, 0.5, kap, ald) == (0.0, False)
 
