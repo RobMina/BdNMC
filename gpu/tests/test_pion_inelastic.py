@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -171,3 +172,22 @@ def test_float32_events(tmp_path):
         np.testing.assert_allclose(n4 + p4, d4, atol=1e-4 if prec == "float32" else 1e-9)
         E[prec] = p4[:, 0]
     assert stats.ks_2samp(E["float32"], E["float64"]).pvalue > 1e-3
+
+
+def test_rows_just_above_threshold_finish(tmp_path):
+    # a DM just above E_min (the proton's threshold): the proton's window and dsigma go to 0 while the shifted
+    # table's bar does not (acceptance ~1e-5 here); the second stage still samples ER inside the window
+    path = _card(tmp_path, REF / "mb_pi0_m005.dat", signal_channel="Pion_Inelastic")
+    sc = pipeline.setup(parse_card(path))[1]
+    E = np.r_[np.full(48, sc.e_min * (1 + 1e-7)), np.linspace(sc.e_min + 0.2, 8.0, 208)]
+    p = np.sqrt(E ** 2 - M ** 2)
+    dm = jnp.asarray(np.stack([E, 0 * E, 0 * E, p], axis=-1))
+    keys = [jax.random.fold_in(jax.random.key(3), i) for i in range(5)]
+    pi4, r4, d4, n4, species, ok, done = pin.recoil(sc, *keys, dm, jnp.ones(len(E), bool))
+    assert np.asarray(done).all()
+    mN = np.where(np.asarray(species) % 2 == 0, MASS_PROTON, MASS_NEUTRON)
+    ER = np.asarray(d4)[:, 0]
+    lo = np.array([pin.er_min(float(e), M, m) for e, m in zip(E, mN)])
+    hi = np.array([pin.er_max(float(e), M, m) for e, m in zip(E, mN)])
+    assert ((ER >= lo * (1 - 1e-12)) & (ER <= hi * (1 + 1e-12))).all()
+    assert (np.asarray(species)[:48] % 2 == 0).any()  # some of the near-threshold rows struck a proton

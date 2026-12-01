@@ -279,12 +279,18 @@ def _p2(E, m):
     return (E - m) * (E + m)
 
 
+# the rejection loop's second stage: rows still waiting after max_rounds (at most STAGE2_ROWS per block), with
+# STAGE2_PROPOSALS proposals per round for up to STAGE2_MAX_ROUNDS rounds (4e7 proposals per row); its keys are
+# fold_in(key, STAGE2_KEY + round), apart from the first stage's rounds
+STAGE2_ROWS, STAGE2_PROPOSALS, STAGE2_MAX_ROUNDS, STAGE2_KEY = 64, 4096, 10_000, 1 << 24
+
+
 def recoil(sc, key, key_choice, key_phi, key_charge, key_decay, dm, live, max_rounds=10_000):
     """probscatter(det, DM, pion, Delta, Nucleon) after its accept, scatterevent and the Delta's decay, for each
     candidate DM. Returns (pion, Recoil_DM, Delta, nucleon four-momenta, species (SPECIES), passes the cuts,
     done). Only `live` rows (prob > 0) are sampled; `done` is False only for a row whose rejection loop ran out of
-    rounds. Random numbers: the nucleon choice, (ER, accept) pairs, phi, the pion charge, the decay angles, each
-    from its own key."""
+    rounds and the second stage's (STAGE2_*). Random numbers: the nucleon choice, (ER, accept) pairs, phi, the
+    pion charge, the decay angles, each from its own key."""
     from . import decay, rng
     from .kinematics import phi, rotate_y, rotate_z, theta
     E = dm[:, 0]
@@ -311,6 +317,33 @@ def recoil(sc, key, key_choice, key_phi, key_charge, key_decay, dm, live, max_ro
         return jnp.where(acc, x, xe), done | acc, r + 1
 
     xe, done, _ = jax.lax.while_loop(cond, body, (jnp.where(scattered, lo, MDELTA + 1.0), ~scattered, 0))
+    # the few rows still waiting (a DM just above the proton's threshold, where the window and dsigma go to 0 but
+    # the shifted table's bar does not: acceptance down to ~1e-7) continue with many proposals per round, each row
+    # taking its first accepted one: the same independent uniform proposals and test, so the same law as stock's
+    # loop, at a cost that does not scale with the block's other rows
+    slots = jnp.nonzero(~done, size=STAGE2_ROWS, fill_value=k)[0]
+    sv = jnp.minimum(slots, k - 1)
+    s_lo, s_hi, s_E, s_mN, s_bar = lo[sv], hi[sv], E[sv], mN[sv], bar[sv]
+
+    def cond2(st):
+        _, d2, r = st
+        return jnp.any(~d2) & (r < STAGE2_MAX_ROUNDS)
+
+    def body2(st):
+        x2, d2, r = st
+        u = jax.random.uniform(jax.random.fold_in(key, STAGE2_KEY + r), (STAGE2_ROWS, STAGE2_PROPOSALS, 2),
+                               dtype=rng.FLOAT)
+        x = s_lo[:, None] + (s_hi - s_lo)[:, None] * u[..., 0]
+        f = dsigma(s_E[:, None], x, sc.m_dm, sc.m_v, sc.alpha_d, sc.kappa, s_mN[:, None], sc.ff, sc.branch)
+        acc = f / s_bar[:, None] > u[..., 1]
+        first = jnp.argmax(acc, axis=1)
+        hit = ~d2 & acc.any(axis=1)
+        return jnp.where(hit, jnp.take_along_axis(x, first[:, None], 1)[:, 0], x2), d2 | hit, r + 1
+
+    live2 = slots < k
+    x2, d2, _ = jax.lax.while_loop(cond2, body2, (xe[sv], ~live2 | done[sv], 0))
+    xe = xe.at[slots].set(x2, mode="drop")
+    done = done.at[slots].set(d2, mode="drop")
     th = er_to_theta(E, xe, sc.m_dm, mN)
     ph = jax.random.uniform(key_phi, (k,), dtype=rng.FLOAT) * 2 * pi
     pD = jnp.sqrt(_p2(xe, MDELTA) if dm.dtype == jnp.float32 else xe * xe - MDELTA ** 2)
