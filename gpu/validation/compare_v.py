@@ -25,7 +25,8 @@ from scipy import stats
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from bdnmc_jax import pipeline, rng, shards  # noqa: E402
+from bdnmc_jax import card as cardmod, output, pipeline, rng, shards  # noqa: E402
+from bdnmc_jax.constants import MASS_NEUTRON, MASS_PROTON  # noqa: E402
 
 CONFIG = ROOT / "validation" / "v_config.json"
 # stock run directories (globs relative to gpu/, {stem} = point); a config's "stock_runs" overrides them and may give
@@ -102,11 +103,14 @@ def _theta(p4):
     return np.arccos(p4[:, 3] / np.linalg.norm(p4[:, 1:], axis=1))
 
 
-def variables(electron, dm, parent, vertex):
+def variables(electron, dm, parent, vertex, mass=None):
+    """The V2 variables. `mass`: each row's target mass for a nucleon signal, whose energy E_e is then rebuilt from
+    its momentum (output.recoil_energy): a float32 run cannot hold a nucleus's T in its stored energy."""
     # in float64 also for a float32 run: acos near 1 in float32 resolves angles only to ~3.5e-4 rad
     electron, dm, parent, vertex = (np.asarray(a, dtype=np.float64) for a in (electron, dm, parent, vertex))
     th = _theta(electron)
-    return {"E_e": electron[:, 0], "theta_e": th, "E_e_theta_e2": electron[:, 0] * th ** 2, "E_chi": dm[:, 0],
+    e_e = electron[:, 0] if mass is None else output.recoil_energy(electron[:, 1:], mass)
+    return {"E_e": e_e, "theta_e": th, "E_e_theta_e2": electron[:, 0] * th ** 2, "E_chi": dm[:, 0],
             "theta_chi": _theta(dm), "vertex_x": vertex[:, 0], "vertex_y": vertex[:, 1], "vertex_z": vertex[:, 2],
             "parent_p": np.linalg.norm(parent[:, 1:], axis=1), "parent_theta": _theta(parent)}
 
@@ -161,13 +165,24 @@ def v2_tests(vs, vp, w, v2c):
     return hist, tails
 
 
+def stock_target_masses(xs, card_path):
+    """Each stock row's target mass from its recoil line's name (`target_name`, nucleon signals), with the masses
+    stock uses: the card's material mass (coherent) or the nucleon's; None for an electron sample."""
+    if "target_name" not in xs.files:
+        return None
+    card = cardmod.parse_card(card_path)
+    table = {"proton": MASS_PROTON, "neutron": MASS_NEUTRON} | {m.name: m.mass for m in card.materials}
+    return np.array([table[str(n)] for n in xs["target_name"]])
+
+
 def port_v2_sample(res):
     c = res["candidates"]
     live = c["ang_ok"] & (c["prob"] > 0)
     w = c["prob"][live].astype(np.float64)  # histogram sums in float64 also for a float32 run
     if len(res.get("channels", ())) > 1:
         w = w * pipeline.channel_scale(res, np.flatnonzero(live))  # rows of different channels, each at its own scale
-    return variables(c["electron"][live], c["dm"][live], c["parent"][live], c["vertex"][live]), w
+    mass = output.target_masses(res, np.flatnonzero(live))
+    return variables(c["electron"][live], c["dm"][live], c["parent"][live], c["vertex"][live], mass), w
 
 
 def main():
@@ -210,7 +225,8 @@ def main():
                  "port_unweighted_vs_stock_weighted_pull":
                      (p1["se_unweighted"] - sw) / math.hypot(p1["sigma_unweighted"], sw_sig)}
         xs_all = np.load(args.stock_dir / f"{stem}.npz")
-        vs = variables(xs_all["electron"], xs_all["dm"], xs_all["parent"], xs_all["vertex"])
+        vs = variables(xs_all["electron"], xs_all["dm"], xs_all["parent"], xs_all["vertex"],
+                       stock_target_masses(xs_all, ROOT / "phase0" / "cards" / "ref" / f"{stem}.dat"))
         vp, w = port_v2_sample(res)
         hist, tl = v2_tests(vs, vp, w, v2c)
         for name, h in hist.items():

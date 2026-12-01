@@ -433,6 +433,55 @@ def dsigma_target(ns, idx, E, x):
                      dsigma_n(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa))
 
 
+# --- float32: the recoil in the target's kinetic energy T = E - E_f ----------------------------------------------
+# In float32, E_f next to E keeps only ~1e-6 GeV of T at E ~ 10 GeV, and sqrt((E + M - E_f)^2 - M^2) cancels for a
+# nucleus (coherent: T 1e-5..1e-2 GeV on M 1..40 GeV); NaN when it rounds below 0. The same expressions with T as
+# the variable (no E - E_f anywhere): the cross sections, the window, the angle and the momentum. float64 keeps
+# stock's E_f forms.
+
+def _p2(E, m):
+    return (E - m) * (E + m)  # E^2 - m^2 without cancellation near E = m
+
+
+def _dsigma_T(F1, F2, mN, E, T, mdm, mV, alphaprime, kappa):
+    q2 = 2 * mN * T
+    f1, f2 = F1(q2), F2(q2)
+    a = 2 * mN * E * (E - T) - mdm ** 2 * T
+    b = -T * ((2 * E - T) ** 2 - 2 * mN * T - 4 * mdm ** 2)
+    c = -T * (mN * T + 2 * mdm ** 2)
+    return (alphaprime * alphaEM * kappa ** 2 * 4 * pi * (f1 ** 2 * a + f1 * f2 * c - 1.0 / 4.0 * f2 ** 2 * b)
+            / ((mV ** 2 + q2) ** 2 * _p2(E, mdm)))
+
+
+def dsigma_coherent_T(E, T, mdm, mV, alphaprime, kappa, A, Z):
+    mass = (A - Z) * MN + Z * MP
+    q2 = 2 * mass * T
+    atom = (alphaprime * alphaEM * kappa ** 2 * pi * (4 * E * mass - 2 * T * mass) ** 2
+            / (2 * mass * (mV ** 2 + q2) ** 2 * _p2(E, mdm)))
+    return Z ** 2 * coherent_form_factor(jnp.sqrt(q2), A) ** 2 * atom
+
+
+def dsigma_target_T(ns, idx, E, T):
+    """dsigma/dE_f on each row's target, as a function of T."""
+    if ns.coherent:
+        return dsigma_coherent_T(E, T, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa, ns.A[idx], ns.Z[idx])
+    return jnp.where(idx == 0, _dsigma_T(F1P, F2P, MP, E, T, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa),
+                     _dsigma_T(F1N, F2N, MN, E, T, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa))
+
+
+def t_window(E, mdm, mN, t_min, t_max):
+    """[T_lo, T_hi] = [E - scatmax, E - scatmin]: T_lo = max(T_min, 0), T_hi = min(T_max, E - Efmin) with
+    E - Efmin = 2 mN (E^2 - mdm^2) / (2 E mN + mN^2 + mdm^2) (the maximum recoil)."""
+    t_kin = 2 * mN * _p2(E, mdm) / (2 * E * mN + mN * mN + mdm * mdm)
+    return jnp.maximum(t_min, 0.0) + 0.0 * E, jnp.minimum(t_kin, t_max)
+
+
+def recoil_angle_T(E, T, mdm, mN):
+    """Ef_to_N_Theta in T: cos = (E + mN) sqrt(T) / (p sqrt(T + 2 mN))."""
+    c = (E + mN) * jnp.sqrt(T) / (jnp.sqrt(_p2(E, mdm)) * jnp.sqrt(T + 2 * mN))
+    return jnp.arccos(jnp.clip(c, -1.0, 1.0))
+
+
 def recoil(ns, key, key_choice, key_phi, dm, live, max_rounds=10_000):
     """Nucleon_Scatter::probscatter(det, DM, Nucleon) after its accept, and scatterevent, for each candidate DM.
 
@@ -447,13 +496,23 @@ def recoil(ns, key, key_choice, key_phi, dm, live, max_rounds=10_000):
     k = dm.shape[0]
     idx = choose_target(ns, E, jax.random.uniform(key_choice, (k,), dtype=rng.FLOAT))
     mN = ns.mass[idx]
-    hi = scat_max(E, ns.t_min)
-    lo = scat_min(E, ns.m_dm, mN, ns.t_max)
-    scattered = live & ~(hi < lo)
+    in_t = dm.dtype == jnp.float32
+    if in_t:
+        # x is T; the window's ends swap: E_f max is T_lo. Same uniform draw, the same law in E_f.
+        lo, hi = t_window(E, ns.m_dm, mN, ns.t_min, ns.t_max)
 
-    def dsig(x):
-        return dsigma_target(ns, idx, E, x)
-    bar = jnp.maximum(dsig(hi), interpolate(ns, ns.mx, E, idx))
+        def dsig(x):
+            return dsigma_target_T(ns, idx, E, x)
+        top = lo
+    else:
+        hi = scat_max(E, ns.t_min)
+        lo = scat_min(E, ns.m_dm, mN, ns.t_max)
+
+        def dsig(x):
+            return dsigma_target(ns, idx, E, x)
+        top = hi
+    scattered = live & ~(hi < lo)
+    bar = jnp.maximum(dsig(top), interpolate(ns, ns.mx, E, idx))
 
     def cond(st):
         xe, done, r = st
@@ -467,9 +526,13 @@ def recoil(ns, key, key_choice, key_phi, dm, live, max_rounds=10_000):
         return jnp.where(acc, x, xe), done | acc, r + 1
 
     xe, done, _ = jax.lax.while_loop(cond, body, (jnp.where(scattered, 0.0, hi), ~scattered, 0))
-    th = ef_to_n_theta(E, xe, ns.m_dm, mN)
     ph = jax.random.uniform(key_phi, (k,), dtype=rng.FLOAT) * 2 * pi
-    pN = jnp.sqrt((E + mN - xe) ** 2 - mN ** 2)
+    if in_t:
+        th = recoil_angle_T(E, xe, ns.m_dm, mN)
+        pN = jnp.sqrt(xe * (xe + 2 * mN))
+    else:
+        th = ef_to_n_theta(E, xe, ns.m_dm, mN)
+        pN = jnp.sqrt((E + mN - xe) ** 2 - mN ** 2)
     px, py, pz = pN * jnp.sin(th) * jnp.cos(ph), pN * jnp.sin(th) * jnp.sin(ph), jnp.cos(th) * pN
     n4 = jnp.stack([jnp.sqrt(mN * mN + px * px + py * py + pz * pz), px, py, pz], axis=-1)
     n4 = rotate_z(rotate_y(n4, theta(dm)), phi(dm))

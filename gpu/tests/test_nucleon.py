@@ -163,3 +163,68 @@ def test_coherent_events(tmp_path):
     names = {ln.split()[0] for ln in text.read_text().splitlines() if ln and ln[0].isalpha()}
     assert "Carbon" in names and "proton" not in names
     assert output._targets(res)[0] == ("Carbon", card.materials[0].mass, 1000060120)
+
+
+def test_t_forms_equal_the_stock_forms():
+    # float32's recoil works in T = E - E_f; in float64 its expressions equal stock's E_f forms
+    E = jnp.asarray([0.3, 2.0, 9.0])
+    T = jnp.asarray([2e-5, 3e-3, 0.4])
+    for coherent, A, Z, mN in ((False, 1.0, 1.0, MASS_PROTON), (False, 1.0, 0.0, MASS_NEUTRON),
+                               (True, 12.0, 6.0, 11.2593), (True, 40.0, 18.0, 37.2155)):
+        if coherent:
+            got = nucleon.dsigma_coherent_T(E, T, M, MV, ALD, KAP, A, Z)
+            ref = nucleon.dsigma_coherent(E, E - T, M, MV, ALD, KAP, A, Z)
+        else:
+            f1, f2, m = (nucleon.F1P, nucleon.F2P, MASS_PROTON) if Z == 1 else (nucleon.F1N, nucleon.F2N, MASS_NEUTRON)
+            got = nucleon._dsigma_T(f1, f2, m, E, T, M, MV, ALD, KAP)
+            ref = (nucleon.dsigma_p if Z == 1 else nucleon.dsigma_n)(E, E - T, M, MV, ALD, KAP)
+        # stock's form loses (E - E_f) to rounding: relative error up to eps E / T
+        np.testing.assert_allclose(np.asarray(got), np.asarray(ref), rtol=1e-9)
+        lo, hi = nucleon.t_window(E, M, mN, 1e-5, 0.5)
+        np.testing.assert_allclose(np.asarray(lo), np.asarray(E - nucleon.scat_max(E, 1e-5)), rtol=1e-9)
+        np.testing.assert_allclose(np.asarray(hi), np.asarray(E - nucleon.scat_min(E, M, mN, 0.5)), rtol=1e-9)
+        np.testing.assert_allclose(np.asarray(nucleon.recoil_angle_T(E, T, M, mN)),
+                                   np.asarray(nucleon.ef_to_n_theta(E, E - T, M, mN)), rtol=1e-6)
+
+
+def test_recoil_energy_from_momentum():
+    m, T = 37.2155, np.array([1e-5, 1e-3, 0.01])
+    p = np.sqrt(T * (T + 2 * m))
+    np.testing.assert_allclose(output.recoil_energy(np.column_stack([p, 0 * p, 0 * p]), np.full(3, m)) - m, T,
+                               rtol=1e-9)
+
+
+@pytest.mark.parametrize("material", ["carbon", "argon"])
+def test_coherent_float32_keeps_the_recoil(tmp_path, material):
+    # float32 runs (own process): finite recoils inside the window, T (from the momentum) distributed as in float64
+    import os
+    import subprocess
+    import sys
+    from scipy import stats
+    from bdnmc_jax import shards
+    keys = dict(signal_channel="NCE_nucleon", coherent="true", max_dm_energy=30, min_scatter_energy=1e-5,
+                max_scatter_energy=0.01)
+    path = _card(tmp_path, REF / "he_pi0_cuboid_m005.dat", **keys)
+    if material == "argon":
+        lines = path.read_text().splitlines()
+        i = next(j for j, ln in enumerate(lines) if ln.startswith("material"))
+        path.write_text("\n".join(lines[:i] + ["material Argon", "number_density 2.11e22", "proton_number 18",
+                                               "neutron_number 22", "electron_number 18", "mass 37.2155"]) + "\n")
+    runs = {}
+    for prec in ("float32", "float64"):
+        out = tmp_path / f"{prec}.npz"
+        subprocess.run([sys.executable, str(ROOT / "validation" / "run_port.py"), str(path), str(8 * rng.BLOCK), "0",
+                        "8", str(out), "--seed", "5" if prec == "float32" else "6"],
+                       env=os.environ | {"BDNMC_JAX_PRECISION": prec}, check=True, capture_output=True)
+        runs[prec] = shards.load(out)
+    T = {}
+    for prec, res in runs.items():
+        c = res["candidates"]
+        ok = c["ang_ok"]
+        assert ok.sum() > 200 and np.isfinite(c["electron"][ok]).all()
+        m = output.target_masses(res)[ok]
+        T[prec] = output.recoil_energy(c["electron"][ok, 1:], m) - m
+        assert (T[prec] >= 1e-5 * (1 - 1e-4)).all() and (T[prec] <= 0.01 * (1 + 1e-4)).all()
+    assert runs["float32"]["candidates"]["electron"].dtype == np.float32
+    # independent seeds: the T spectra agree (unweighted rows; the weights are each run's own probabilities)
+    assert stats.ks_2samp(T["float32"], T["float64"]).pvalue > 1e-3

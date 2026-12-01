@@ -71,6 +71,26 @@ def _targets(res):
 
 def _target(c, r, table):
     return table[int(c["target"][r])] if "target" in c else ELECTRON
+
+
+def recoil_energy(p3, mass):
+    """The target's total energy from its momentum, in float64: mass + T with T = p^2 / (sqrt(mass^2 + p^2) + mass).
+    A float32 run stores a nucleus's energy as mass + T, where T (1e-5 GeV on 11 GeV for a coherent recoil) is below
+    float32's resolution, but its momentum keeps T; float64 gives the stored energy back to rounding."""
+    p3 = np.asarray(p3, dtype=np.float64)
+    mass = np.asarray(mass, dtype=np.float64)
+    p2 = (p3 * p3).sum(-1)
+    return mass + p2 / (np.sqrt(mass * mass + p2) + mass)
+
+
+def target_masses(res, rows=None):
+    """Each candidate row's target mass (nucleon signals only: None for NCE_electron)."""
+    c = res["candidates"]
+    if "target" not in c:
+        return None
+    table = np.array([t[1] for t in _targets(res)])
+    idx = np.asarray(c["target"]) if rows is None else np.asarray(c["target"])[rows]
+    return table[idx]
 HDF5_KEYS = ("block", "trial", "slot", "prob", "L", "dm", "electron", "recoil_dm", "vertex", "mediator", "parent",
              "crossing", "origin", "med_mass", "channel", "timing", "target")  # per accepted DM, after event and weight;
 # channel: index into the run's channels (attribute `channels`), cards with several production channels only
@@ -200,7 +220,10 @@ def write_text(res, path, summary_path=None, run=None):
                 lines.append(_particle("DM", c["dm"][r], card.mass_dm, od, v, tuple(c["crossing"][r])))
                 lines.append(_particle("Recoil_DM", c["recoil_dm"][r], card.mass_dm, v, zero4))
                 name, mass, _ = _target(c, r, targets)
-                lines.append(_particle(name, c["electron"][r], mass, v, zero4))
+                p4 = np.asarray(c["electron"][r], dtype=np.float64)
+                if targets is not None:  # the energy from the momentum (float32 cannot hold a nucleus's T)
+                    p4 = np.r_[recoil_energy(p4[1:], mass), p4[1:]]
+                lines.append(_particle(name, p4, mass, v, zero4))
             lines.append(f"endevent {event[i]}\n\n")
             f.write("".join(lines))
             i = j
@@ -302,6 +325,8 @@ def write_hepevt(res, path, origin=(0.0, 0.0, 0.0), rotation=None, length_unit="
     pos = (vtx[:, :3] - np.asarray(origin, dtype=float)) @ rot.T * LENGTH_UNITS[length_unit]
     t = vtx[:, 3] * TIME_UNITS[time_unit]
     e4, d4 = (np.asarray(c[k], dtype=float)[rows] for k in ("electron", "recoil_dm"))
+    if targets is not None:  # nucleon signals: the target's energy from its momentum, as in write_text
+        e4[:, 0] = recoil_energy(e4[:, 1:], target_masses(res, rows))
     pe, pd = e4[:, 1:] @ rot.T, d4[:, 1:] @ rot.T
     if per_interaction:
         starts = np.arange(len(event))

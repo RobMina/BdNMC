@@ -23,7 +23,7 @@ from scipy import stats
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "validation"))
-from bdnmc_jax import pipeline, shards  # noqa: E402
+from bdnmc_jax import output, pipeline, shards  # noqa: E402
 from compare_v import port_v1, port_v2_sample, v2_tests, variables  # noqa: E402
 
 
@@ -38,7 +38,8 @@ def accepted_sample(res):
     """The run's unweighted accepted events (pass 2), as variables."""
     c = res["candidates"]
     acc = pipeline.finish(res)["accepted_mask"]
-    return variables(c["electron"][acc], c["dm"][acc], c["parent"][acc], c["vertex"][acc])
+    mass = output.target_masses(res, np.flatnonzero(acc))
+    return variables(c["electron"][acc], c["dm"][acc], c["parent"][acc], c["vertex"][acc], mass)
 
 
 def main():
