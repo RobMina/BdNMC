@@ -6,7 +6,7 @@ G1 A100 node) are described in [test-environments.md](test-environments.md); thr
 
 **Status (2026-11-30).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
 `DecayDM` and off-shell `DecayDM_Off_Shell`, and proton bremsstrahlung (`V_decay` with `proton_brem`); sphere,
-cylinder and cuboid detectors; `NCE_electron`; one or several production channels per card; rho, omega and phi decays.
+cylinder and cuboid detectors; `NCE_electron`; one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
 - **pi0, `parent_sampler="stock"`** (the default) passes V0, V1 and V2 on CPU (L1) and on an A100 (G1).
 - **pi0, `parent_sampler="envelope"`** is validated on G1 under a pre-declared repeat rule, after failing V2 once
   (see [below](#the-envelope-sampler)).
@@ -32,7 +32,10 @@ cylinder and cuboid detectors; `NCE_electron`; one or several production channel
 - **All V1/V2 results above are float64** (set explicitly in the validation jobs).
 - **Cylinder detectors** (along, tilted from and across the beam) pass V1 and V2 on G2 in float64 at the first
   attempt, and in float32 after one fix to its rim handling ([below](#cylinder-detector), 2026-11-30).
-- **Not validated yet:** other signals and models, and some card options ([list](#not-validated-yet)).
+- **Card options** (`dist_mod position_offset`, `max_meson_momentum`, Sanford-Wang parameter files, `timing_cut`)
+  pass V1 and V2 against stock on G2 in float64 and float32 at the first attempt; float32 against float64 misses
+  one V2 statistic ([below](#card-options), 2026-11-30).
+- **Not validated yet:** other signals and models ([list](#not-validated-yet)).
 - **Event output** (text and HDF5) is tested for format and content ([Unit tests](#unit-tests)); it does not change
   the physics.
 
@@ -599,6 +602,53 @@ only its detector block replaced, so the comparison tests the cylinder alone.
   1e-9 m of stock. CI builds the harness and checks them; a committed `v0_dump.txt` from before these entries skips
   the test.
 
+### Card options
+
+`dist_mod position_offset`, `max_meson_momentum`, Sanford-Wang parameter files and `timing_cut` (see the quickstart
+for what each does and stock's quirks: integer offsets, the vector mesons' DM at the origin, the re-burned
+Sanford-Wang bar, the timing factor measured from (0, 0, 0)). `gpu/validation/v_config_cardopts.json` (written by
+`phase0/make_cardopts_cards.py --freeze` after a rate probe, before the first comparison): criteria copied
+unchanged from `v_config.json`. Each point is a validated card with one option added.
+
+| Point | From | Option |
+|---|---|---|
+| `he_pi0_offset_cuboid` | `he_pi0_cuboid_m005` (bmpt) | `x-offset 1.6`, `z-offset 100.9` (stock and port: 1, 0, 100 m) |
+| `he_brem_offset_cuboid` | `he_brem_cuboid_m005` (proton brem) | `y-offset -1`, `z-offset 100` |
+| `he_list_offset_cuboid` | `he_list_cuboid_m005` (particle list with positions) | `x-offset 1`, `z-offset 50.5` (50 m) |
+| `he_pi0_pmax_cuboid`, `he_eta_pmax_cuboid` | `he_pi0_cuboid_m005`, `he_eta_cuboid_m005` (bmpt, bpmt_k0) | `max_meson_momentum 20` |
+| `mb_pi0_swfile`, `mb_eta_swfile` | `mb_pi0_m005`, `mb_eta_m005` (pi0_sanfordwang, k0_sanfordwang) | `sanfordwang_file` (`cards/params/sw_pi0.dat`: c3, d3, c6, d6, `maximum_pi_momentum 7`; `sw_k0.dat`: e2, e6) |
+| `mb_pi0_timing`, `he_pi0_timing_cuboid` | `mb_pi0_m045`, `he_pi0_cuboid_m045` (m_chi 45 MeV) | `timing_cut 1e-8`, `2e-11` (median timing factor 0.20 and 0.51) |
+
+- **Port runs:** 2e9 trials per `mb` point, 2e8 per `pmax` point, 8e7 per other `he` point (`V_SET=cardopts`),
+  float64 and float32, on G2.
+- **References:** 5e5 electrons per point, split into 4 to 40 parts of about 5 min, and 8 weighted replicas per
+  point, on C1 (208 runs, about 17 core-hours).
+
+| Configuration | Env | Commit | V1: max \|pull\| / mean pull / chi2 p | V2: KS p / min p / max tail pull | Result |
+|---|---|---|---|---|---|
+| float64 | G2 | `2f4cfce` | 1.77 / +0.72 / 0.58 | 0.45 / 0.0032 / 2.11 | **pass** |
+| float32 | G2 | `2f4cfce` | 2.09 / +0.77 / 0.14 | 0.51 / 0.0045 / 1.93 | **pass** |
+| float32 against float64 | G2 | `2f4cfce` | 2.00 / +0.07 / 0.52 | 0.0084 / 0.0073 / 2.26 | V1 passes; V2 **fails** (KS p below 0.01) |
+
+- **Per point (float64):** port / stock weighted - 1 within -0.002 % and +0.18 %; largest pull `mb_pi0_timing`
+  +1.77 (+0.18 %). float32: within -0.17 % and +0.25 % (`mb_pi0_swfile` +2.09).
+- **V2 against stock:** no histogram failed closed; float64 7 of 126 p-values below 0.05 (6.3 expected), 1 below 0.01
+  (1.3); float32 6 and 1.
+- **float32 against float64:** the V2 failure is the uniformity of its 126 p-values, from an excess at the top
+  (26 and 17 in the last two deciles, against 12.6 each), not at the bottom (10 below 0.1 against 12.6; 1 below 0.01
+  against 1.3): the two precisions agree better than independent samples should, by that statistic. It is counted
+  as a failure, as the frozen rule says, like the single-statistic misses of the float32 study ([below](#float32)).
+  float64, the validated configuration, and float32 against stock pass at every point.
+- **Secondary:** within its tolerance at eight points; at `mb_pi0_timing` stock unweighted is 1.26 % above the port
+  (float32 1.23 %), the running-pMax bias of the 16 split parts (each 31,250 events from its own burn-in), seen at
+  other split references (above). Not a pass criterion.
+- **Spot check of the stock runs:** stock wrote the offset parent, V and DM at (1, 0, 100) for `x-offset 1.6`,
+  `z-offset 100.9`, as the port reads them, and opened the parameter files.
+- **V0:** the Sanford-Wang densities with a parameter map (`sanfordwang_params`: c3, d3, c6, e2 and
+  `maximum_pi_momentum` set through stock's own `set_fit_parameters`), pi+/pi- and K0. CI builds the harness and
+  checks them. `max_meson_momentum` and the offsets change no function, and stock's timing factor is in `main.cpp`
+  (not in the library), so they are checked by unit tests against stock's expressions.
+
 ### V1 and V2 on a V100
 
 The five V sets rerun unchanged (same points, trials and seeds, frozen configs; commit `51d982f`, float64, stock
@@ -759,6 +809,12 @@ request, environment C1 in [test-environments.md](test-environments.md)):
   - the (s, theta) sampler follows its density, and the bar covers a V pole inside the window;
   - decay kinematics in the meson frame (with stock's x-z-plane V* direction) and momentum conservation in the lab;
   - on-shell cards are unchanged.
+- **Card options** (`test_card_options.py`): offsets read with stoi and added up, a zero offset changes nothing,
+  an offset equals the detector moved back by it (pi0 and brem), the vector mesons' offset reaches the meson only, a
+  list's positions plus the offset; `max_meson_momentum` caps BMPT, is refused above its kinematic limit and is
+  ignored by Sanford-Wang; parameter files (keys that do not apply keep stock's clipping bar; a later file wins; the
+  new bar covers the law; a missing file raises); the timing factor against stock's expression (float32 within
+  2e-6), a negligible cut changes nothing, and `se`, `se_weighted` and the output weights carry the factors.
 - **Split references:** the part cards differ from their reference card only in seed, samplesize and max_trials;
   their seeds are unique; the merge and the combination of the parts' logs.
 
@@ -771,5 +827,5 @@ copied into that job's code tree.
 - the envelope sampler with off-shell decays or with `particle_list` (not run), and the brem envelope in float32;
 - off-shell eta decay in V1/V2 (only pi0 has reference points);
 - V2 of the parent histograms for `particle_list` (see [above](#particle_list));
-- timing cuts, `dist_mod`, signal channels other than `NCE_electron`, and models other than
+- signal channels other than `NCE_electron`, and models other than
   `Dark_Photon`.
