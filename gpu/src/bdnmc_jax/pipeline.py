@@ -378,14 +378,15 @@ def timing_factor(tcut, vertex, dm, m_dm):
     """main.cpp t_delay_fraction for each accepted DM: t_delay = |x| / (beta c) - |x| / c, with x the interaction
     point measured from (0, 0, 0) (not from the DM's start) and beta the DM's speed; the DM counts 1 when t_delay >
     tcut and 1 - (tcut - t_delay) / tcut otherwise. In float32 t_delay is formed as |x| / c x m^2 / (p (E + p)),
-    since 1/beta - 1 is ~1e-7 for a GeV DM and the stock difference would be all rounding."""
+    since 1/beta - 1 is ~1e-7 for a GeV DM and the stock difference would be all rounding, and the factor as
+    t_delay / tcut (the same number; 1 - (tcut - t_delay) / tcut cancels for small factors)."""
     pos = jnp.sqrt(vertex[:, 0] ** 2 + vertex[:, 1] ** 2 + vertex[:, 2] ** 2)
     mom = momentum(dm)
     if dm.dtype == jnp.float32:
         tdelay = pos / speed_of_light * (m_dm * m_dm / (mom * (dm[:, 0] + mom)))
-    else:
-        speed = mom / dm[:, 0]
-        tdelay = pos / speed / speed_of_light - pos / speed_of_light
+        return jnp.where(tdelay > tcut, 1.0, tdelay / tcut)
+    speed = mom / dm[:, 0]
+    tdelay = pos / speed / speed_of_light - pos / speed_of_light
     return jnp.where(tdelay > tcut, 1.0, 1 - (tcut - tdelay) / tcut)
 
 

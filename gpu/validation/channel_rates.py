@@ -9,6 +9,7 @@ import sys
 import time
 
 import jax
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from bdnmc_jax import PRECISION, pipeline  # noqa: E402
@@ -33,6 +34,11 @@ def main():
             acc = int((rows["channel"] == i).sum()) if "channel" in rows else res["accepted"]
             print(f"   {ch['name']:<20} Vnum {ch['vnum']:.4g} ({ch['vnum'] / res['vnum']:.3g}), trials {ch['trials']}, "
                   f"hits {ch['n_hits']}, accepted {acc} ({acc / max(ch['trials'], 1):.3g} per trial), se {ch['se']:.5g}")
+        if "timing" in rows:  # timing_cut: the accepted rows' timing factors
+            t = np.asarray(rows["timing"], dtype=np.float64)
+            q = np.quantile(t, [0.1, 0.5, 0.9]) if len(t) else [np.nan] * 3
+            print(f"   timing factor: mean {t.mean():.3g}, 10/50/90 % {q[0]:.3g} / {q[1]:.3g} / {q[2]:.3g}, "
+                  f"fraction 1: {(t == 1).mean():.3g}")
 
 
 if __name__ == "__main__":

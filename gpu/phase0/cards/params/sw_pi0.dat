@@ -1,0 +1,7 @@
+# Sanford-Wang pi+/pi- fit changed for the card-option V set (make_cardopts_cards.py): softer momentum
+# spectrum (c3, d3), wider angles (c6, d6), a lower momentum range
+c3 1.2
+d3 6.0
+c6 4.5
+d6 4.0
+maximum_pi_momentum 7.0
