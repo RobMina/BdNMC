@@ -42,10 +42,26 @@ POINTS = {
     "mb_pi0_timing_m045": ("mb_pi0_m045", [], ["timing_cut 1e-8"]),
     "he_pi0_timing_cuboid_m045": ("he_pi0_cuboid_m045", [], ["timing_cut 2e-11"]),
 }
-# per point: unweighted (samplesize, max_trials, parts) and weighted (total trials, replicas); placeholders until
-# the port's rates (validation/channel_rates.py) size them
-SIZES = {p: {"unweighted": (100_000, 1_000_000_000, 8), "weighted": (80_000_000, 8)} for p in POINTS}
-PORT_TRIALS = {p: 80_000_000 for p in POINTS}
+# per point: unweighted (samplesize, max_trials, parts) and weighted (total trials, replicas). Sized from the port's
+# rates (validation/channel_rates.py on these cards, 2026-11-30, accepted per trial: he_brem_offset 0.168,
+# he_pi0_offset 0.0165, he_list_offset 0.0148, he_pi0_timing 0.0137, he_pi0_pmax 2.9e-3, he_eta_pmax 1.1e-3,
+# mb_pi0_swfile 5.8e-4, mb_pi0_timing 4.9e-4, mb_eta_swfile 2.5e-4; timing factors: he median 0.51, mb 0.20) and
+# stock's 5 (mb) and 26 (he) us per trial on a UVA core: 5e5 events per point, max_trials about 3x the need, parts of
+# about 5 min
+HE_W, MB_W = (80_000_000, 8), (480_000_000, 8)
+SIZES = {
+    "he_pi0_offset_cuboid_m005": {"unweighted": (500_000, 100_000_000, 4), "weighted": HE_W},
+    "he_brem_offset_cuboid_m005": {"unweighted": (500_000, 10_000_000, 4), "weighted": HE_W},
+    "he_list_offset_cuboid_m005": {"unweighted": (500_000, 110_000_000, 4), "weighted": HE_W},
+    "he_pi0_pmax_cuboid_m005": {"unweighted": (500_000, 500_000_000, 16), "weighted": HE_W},
+    "he_eta_pmax_cuboid_m005": {"unweighted": (500_000, 1_300_000_000, 40), "weighted": HE_W},
+    "mb_pi0_swfile_m005": {"unweighted": (500_000, 2_600_000_000, 16), "weighted": MB_W},
+    "mb_eta_swfile_m005": {"unweighted": (500_000, 6_000_000_000, 32), "weighted": MB_W},
+    "mb_pi0_timing_m045": {"unweighted": (500_000, 3_000_000_000, 16), "weighted": MB_W},
+    "he_pi0_timing_cuboid_m045": {"unweighted": (500_000, 110_000_000, 4), "weighted": HE_W},
+}
+PORT_TRIALS = {p: (2_000_000_000 if p.startswith("mb_") else 200_000_000 if "pmax" in p else 80_000_000)
+               for p in POINTS}
 SEED0 = 2026121100  # above the cylinder cards (last 2026121069)
 V_CONFIG = HERE.parent / "validation" / "v_config_cardopts.json"
 

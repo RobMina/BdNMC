@@ -10,7 +10,9 @@
 # (v_config_offshell.json), 5e8 and 4e7; V_SET=multichannel the ten multi-channel points (v_config_multichannel.json),
 # 5e8 (mb) and 8e7 (he) trials each; V_SET=vector the eleven vector-meson points (v_config_vector.json), 8e7 (he) and
 # 2e9 (mb) trials each; V_SET=cylinder the five cylinder-detector points (v_config_cylinder.json), 2e9 (mb_pi0) and
-# 8e7 (the others) trials each.
+# 8e7 (the others) trials each; V_SET=cardopts the nine card-option points (v_config_cardopts.json: position
+# offsets, max_meson_momentum, Sanford-Wang parameter files, timing cuts), 2e9 (mb), 2e8 (the two max_meson_momentum
+# points) and 8e7 (the other he points).
 set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out_dir=${V_OUT:-$root/validation/out/v}
@@ -45,6 +47,10 @@ case ${V_SET:-pi0} in
                    mb_phi_mv1020:2000000000 he_vec_list_cuboid_mv0800:80000000" ;;
     cylinder) specs="mb_pi0_cyl_m005:2000000000 he_pi0_cyl_tilted_m005:80000000 he_brem_cyl_across_m005:80000000
                      mb_brem_cyl_m005:80000000 he_list_cyl_m005:80000000" ;;
+    cardopts) specs="he_pi0_offset_cuboid_m005:80000000 he_brem_offset_cuboid_m005:80000000
+                     he_list_offset_cuboid_m005:80000000 he_pi0_pmax_cuboid_m005:200000000
+                     he_eta_pmax_cuboid_m005:200000000 mb_pi0_swfile_m005:2000000000 mb_eta_swfile_m005:2000000000
+                     mb_pi0_timing_m045:2000000000 he_pi0_timing_cuboid_m045:80000000" ;;
     *) echo "unknown V_SET ${V_SET}"; exit 2 ;;
 esac
 for spec in $specs; do
