@@ -186,8 +186,8 @@ int main() {
                 }
             }
         }
-    struct Window { double tmin, tmax; };
-    for (Window w : {Window{0.0, 1e9}, Window{0.035, 0.9}})
+    struct TWindow { double tmin, tmax; };  // the nucleon's kinetic-energy window
+    for (TWindow w : {TWindow{0.0, 1e9}, TWindow{0.035, 0.9}})
         for (double mx : {0.005, 0.02})
             for (int i = 0; i <= 12; i++) {
                 double E = mx + 0.05 + 8.0 * i / 12.0;
