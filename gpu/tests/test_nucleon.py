@@ -228,3 +228,45 @@ def test_coherent_float32_keeps_the_recoil(tmp_path, material):
     assert runs["float32"]["candidates"]["electron"].dtype == np.float32
     # independent seeds: the T spectra agree (unweighted rows; the weights are each run's own probabilities)
     assert stats.ks_2samp(T["float32"], T["float64"]).pvalue > 1e-3
+
+
+def test_baryonic_cross_sections():
+    E = np.array([0.3, 2.0, 8.0])
+    T = np.array([0.05, 0.2, 1.0])
+    for f, fT, F1, F2, mN in ((nucleon.dsigma_p_baryonic, nucleon._dsigma_T_b, nucleon.F1Pb, nucleon.F2Pb, MASS_PROTON),
+                              (nucleon.dsigma_n_baryonic, nucleon._dsigma_T_b, nucleon.F1Nb, nucleon.F2Nb, MASS_NEUTRON)):
+        host = np.array([f(float(a), float(a - t), M, MV, ALD, KAP) for a, t in zip(E, T)])
+        assert (host > 0).all()
+        np.testing.assert_allclose(np.asarray(f(jnp.asarray(E), jnp.asarray(E - T), M, MV, ALD, KAP)), host, rtol=1e-13)
+        np.testing.assert_allclose(np.asarray(fT(F1, F2, mN, jnp.asarray(E), jnp.asarray(T), M, MV, ALD, KAP)), host,
+                                   rtol=1e-9)
+    # the couplings: gu - gd = -kappa sqrt(4 pi alpha), and at q^2 = 0 the proton's F1 is 2 gu + gd (its charge of
+    # quarks: F1P(0) = 1, F1N(0) = 0)
+    assert nucleon.gu(ALD, KAP) - nucleon.gd(ALD, KAP) == pytest.approx(-KAP * np.sqrt(4 * np.pi / 137.035999074),
+                                                                        rel=1e-12)
+    assert nucleon.F1Pb(0.0, ALD, KAP) == pytest.approx(2 * nucleon.gu(ALD, KAP) + nucleon.gd(ALD, KAP), rel=1e-12)
+    # coherent: A^2 (not Z^2) and alpha_D^2 (no kappa)
+    a = nucleon.dsigma_coherent_baryonic(1.0, 1.0 - 1e-6, M, MV, ALD, KAP, 12.0, 6.0)
+    b = nucleon.dsigma_coherent_baryonic(1.0, 1.0 - 1e-6, M, MV, ALD, 2 * KAP, 12.0, 6.0)
+    assert a == b
+    np.testing.assert_allclose(np.asarray(nucleon.dsigma_coherent_T(jnp.asarray([1.0]), jnp.asarray([1e-6]), M, MV, ALD,
+                                                                    KAP, 12.0, 6.0, True)), a, rtol=1e-9)
+
+
+@pytest.mark.parametrize("coherent", [False, True])
+def test_baryonic_events(tmp_path, coherent):
+    keys = dict(signal_channel="NCE_nucleon_baryonic", max_dm_energy=30)
+    keys |= dict(coherent="true", min_scatter_energy=1e-4, max_scatter_energy=0.05) if coherent else dict(
+        min_scatter_energy=0.05, max_scatter_energy=2.0)
+    path = _card(tmp_path, REF / "he_pi0_cuboid_m005.dat", **keys)
+    ns = pipeline.setup(parse_card(path))[1]
+    assert ns.baryonic and ns.coherent == coherent
+    res = pipeline.run(path, 8 * rng.BLOCK, seed=6, batch=4)
+    c = res["candidates"]
+    ok = c["ang_ok"]
+    assert ok.sum() > 20 and res["se_weighted"] > 0
+    n4, dm, r4 = c["electron"][ok], c["dm"][ok], c["recoil_dm"][ok]
+    np.testing.assert_allclose(n4[:, 1:] + r4[:, 1:], dm[:, 1:], atol=1e-9)
+    # the baryonic signal differs from the kinetic-mixing one at the same card
+    km = pipeline.setup(parse_card(_card(tmp_path, path, signal_channel="NCE_nucleon")))[1]
+    assert not km.baryonic and not np.allclose(np.asarray(km.sig), np.asarray(ns.sig))

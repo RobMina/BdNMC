@@ -1,7 +1,8 @@
-"""DM-nucleon elastic scattering, `NCE_nucleon` (stock src/Nucleon_Scatter.cpp, with the cross sections of
-BdNMC_LANL src/DMNscattering.cpp).
+"""DM-nucleon elastic scattering, `NCE_nucleon` and `NCE_nucleon_baryonic` (stock src/Nucleon_Scatter.cpp, with the
+cross sections of BdNMC_LANL src/DMNscattering.cpp and src/DMNscattering_Baryonic.cpp).
 
-The cross-section functions below are a translation of BdNMC_LANL's DMNscattering.cpp, which carries this notice:
+The cross-section functions below are a translation of BdNMC_LANL's DMNscattering.cpp and DMNscattering_Baryonic.cpp,
+which carry this notice:
 
     BSD 3-Clause License
     Copyright (c) 2021, Los Alamos National Laboratory
@@ -193,6 +194,76 @@ def dsigma_coherent(E, Edm, mdm, mV, alphaprime, kappa, A, Z):
     return Z ** 2 * coherent_form_factor(q, A) ** 2 * dsigma_atom(E, Edm, mdm, mV, alphaprime, kappa, mass)
 
 
+# --- baryonic couplings (BdNMC_LANL DMNscattering_Baryonic.cpp; NCE_nucleon_baryonic) -------------------------
+# The V couples to quarks with g_u, g_d; the nucleon form factors are the BBA-03 isovector and isoscalar combinations
+# (the strange FS1 = FS2 = 0, as stock). The prefactor is alpha_D alone, and the coherent nucleus scatters as A^2.
+
+def _sqrt(x):
+    return _xp(x).sqrt(x)
+
+
+def gu(alD, kappa):
+    return _sqrt(4 * pi * alD) / 3 - 2 * kappa * _sqrt(4 * pi * alphaEM) / 3
+
+
+def gd(alD, kappa):
+    return _sqrt(4 * pi * alD) / 3 + kappa * _sqrt(4 * pi * alphaEM) / 3
+
+
+def _bary(sign, Fa, Fb, q2, alD, kappa):
+    """0.5 (gu - gd) Fv + 1.5 (gu + gd) Fs + (gu + 2 gd) FS, with Fv = F_p - F_n, Fs = F_p + F_n, FS = 0; `sign`
+    -1 for the neutron's isovector term."""
+    u, d = gu(alD, kappa), gd(alD, kappa)
+    return sign * 0.5 * (u - d) * (Fa(q2) - Fb(q2)) + 1.5 * (u + d) * (Fa(q2) + Fb(q2)) + (u + 2 * d) * 0.0
+
+
+def F1Pb(q2, alD, kappa):
+    return _bary(1, F1P, F1N, q2, alD, kappa)
+
+
+def F2Pb(q2, alD, kappa):
+    return _bary(1, F2P, F2N, q2, alD, kappa)
+
+
+def F1Nb(q2, alD, kappa):
+    return _bary(-1, F1P, F1N, q2, alD, kappa)
+
+
+def F2Nb(q2, alD, kappa):
+    return _bary(-1, F2P, F2N, q2, alD, kappa)
+
+
+def _dsigma_b(F1, F2, mN, E, Edm, mdm, mV, alD, kappa):
+    q2 = 2 * mN * (E - Edm)
+    f1, f2 = F1(q2, alD, kappa), F2(q2, alD, kappa)
+    return (alD * (f1 ** 2 * _A(E, Edm, mdm, mN) + f1 * f2 * _C(E, Edm, mdm, mN) - 1.0 / 4.0 * f2 ** 2 * _B(E, Edm, mdm, mN))
+            / ((mV ** 2 + 2 * mN * (E - Edm)) ** 2 * (E * E - mdm ** 2)))
+
+
+def dsigma_p_baryonic(E, Edm, mdm, mV, alD, kappa):
+    """DMNscattering_Baryonic::dsigmadEdmP."""
+    return _dsigma_b(F1Pb, F2Pb, MP, E, Edm, mdm, mV, alD, kappa)
+
+
+def dsigma_n_baryonic(E, Edm, mdm, mV, alD, kappa):
+    """DMNscattering_Baryonic::dsigmadEdmN."""
+    return _dsigma_b(F1Nb, F2Nb, MN, E, Edm, mdm, mV, alD, kappa)
+
+
+def dsigma_atom_baryonic(E, Edm, mdm, mV, alD, kappa, mass):
+    """DMNscattering_Baryonic::dsigmadEdmAtom: alpha_D^2 pi (...), no kappa."""
+    return (alD ** 2 * pi * (4 * E * mass - 2 * (E - Edm) * mass) ** 2
+            / (2 * mass * (mV ** 2 + 2 * mass * (E - Edm)) ** 2 * (E * E - mdm ** 2)))
+
+
+def dsigma_coherent_baryonic(E, Edm, mdm, mV, alD, kappa, A, Z):
+    """DMNscattering_Baryonic::dsigmadEdmP_coherent: A^2 F(q)^2 x the point-nucleus cross section."""
+    mass = (A - Z) * MN + Z * MP
+    q2 = 2 * mass * (E - Edm)
+    q = (math.sqrt(q2) if q2 >= 0 else math.nan) if isinstance(q2, (float, int)) else jnp.sqrt(q2)
+    return A ** 2 * coherent_form_factor(q, A) ** 2 * dsigma_atom_baryonic(E, Edm, mdm, mV, alD, kappa, mass)
+
+
 # --- the setup-time tables (Nucleon_Scatter::generate_cross_sections, cross_gen_handler) ------------------------
 
 GOLD, GLIMIT, TINY = 1.618034, 100, 1e-20
@@ -299,11 +370,12 @@ def energy_grid(e_min, e_max, e_res):
     return out
 
 
-def _coherent_dsig(A, Z):
-    return lambda E, x, mdm, mV, alD, kap: dsigma_coherent(E, x, mdm, mV, alD, kap, A, Z)
+def _coherent_dsig(A, Z, baryonic=False):
+    f = dsigma_coherent_baryonic if baryonic else dsigma_coherent
+    return lambda E, x, mdm, mV, alD, kap: f(E, x, mdm, mV, alD, kap, A, Z)
 
 
-def tables(mdm, mV, alD, kap, t_min, t_max, e_min, e_max, e_res, targets=None):
+def tables(mdm, mV, alD, kap, t_min, t_max, e_min, e_max, e_res, targets=None, baryonic=False):
     """generate_cross_sections (targets None: proton then neutron) or generate_coherent_cross_sections (targets: a
     list of (mass, A, Z), one per material): (grid, sigma (K, n), maxima (K, n)) as float64 arrays."""
     grid = energy_grid(e_min, e_max, e_res)
@@ -311,9 +383,9 @@ def tables(mdm, mV, alD, kap, t_min, t_max, e_min, e_max, e_res, targets=None):
         raise ValueError(f"NCE_nucleon: fewer than two DM energies in [{e_min:g}, {e_max:g}] at resolution "
                          f"{e_res:g} (stock's interpolation divides by zero)")
     if targets is None:
-        specs = [(dsigma_p, MP), (dsigma_n, MN)]
+        specs = ([(dsigma_p_baryonic, MP), (dsigma_n_baryonic, MN)] if baryonic else [(dsigma_p, MP), (dsigma_n, MN)])
     else:
-        specs = [(_coherent_dsig(A, Z), mass) for mass, A, Z in targets]
+        specs = [(_coherent_dsig(A, Z, baryonic), mass) for mass, A, Z in targets]
     sig = np.zeros((len(specs), len(grid)))
     mx = np.zeros((len(specs), len(grid)))
     for j, E in enumerate(grid):  # stock: energy outer, proton then neutron (or each material in turn)
@@ -345,15 +417,18 @@ class NucleonScatter:
     min_angle: float = 0.0
     max_angle: float = 2.1 * pi
     coherent: bool = False
+    baryonic: bool = False  # NCE_nucleon_baryonic: DMNscattering_Baryonic's cross sections
 
 
 jax.tree_util.register_dataclass(NucleonScatter, data_fields=[f.name for f in fields(NucleonScatter)
-                                                              if f.name != "coherent"], meta_fields=["coherent"])
+                                                              if f.name not in ("coherent", "baryonic")],
+                                 meta_fields=["coherent", "baryonic"])
 
 
 def build(card, dtype=None):
-    """The NCE_nucleon signal (Kinetic_Mixing::Prepare_Signal_Channel, `Kinetic_V` cross sections), incoherent or,
-    with `coherent true`, coherent on each material."""
+    """The NCE_nucleon (`Kinetic_V` cross sections) or NCE_nucleon_baryonic (`Baryonic_V`) signal
+    (Kinetic_Mixing::Prepare_Signal_Channel), incoherent or, with `coherent true`, coherent on each material."""
+    baryonic = card.signal_channel == "NCE_nucleon_baryonic"
     e_res = card.get("dm_energy_resolution", 0.1)
     e_max = card.get("max_dm_energy", card.beam_energy)
     e_min = max(card.mass_dm + e_res / 100.0, card.mass_dm)
@@ -369,7 +444,7 @@ def build(card, dtype=None):
         dens = [sum(m.proton_number * m.number_density for m in card.materials),
                 sum(m.neutron_number * m.number_density for m in card.materials)]
     grid, sig, mx = tables(card.mass_dm, card.mass_v, card.alpha_d, card.epsilon, t_min, t_max, e_min, e_max, e_res,
-                           targets)
+                           targets, baryonic)
     pad = lambda v: jnp.asarray(np.concatenate([v, np.zeros((len(v), 1))], axis=1), dtype=dtype)  # noqa: E731
     masses = [MP, MN] if targets is None else [t[0] for t in targets]
     A = [1.0, 1.0] if targets is None else [float(t[1]) for t in targets]
@@ -377,7 +452,7 @@ def build(card, dtype=None):
     arr = lambda v: jnp.asarray(np.array(v, dtype=np.float64), dtype=dtype)  # noqa: E731
     return NucleonScatter(card.mass_dm, card.mass_v, card.epsilon, card.alpha_d, t_min, t_max, e_min, e_max,
                           (e_max - e_min) / (len(grid) - 1), pad(sig), pad(mx), arr(dens), arr(masses), arr(A), arr(Z),
-                          card.min_scatter_angle, card.max_scatter_angle, coherent)
+                          card.min_scatter_angle, card.max_scatter_angle, coherent, baryonic)
 
 
 def interpolate(ns, table, x, row=None):
@@ -428,9 +503,11 @@ def choose_target(ns, E, u):
 def dsigma_target(ns, idx, E, x):
     """dsigma/dE_f on each row's target."""
     if ns.coherent:
-        return dsigma_coherent(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa, ns.A[idx], ns.Z[idx])
-    return jnp.where(idx == 0, dsigma_p(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa),
-                     dsigma_n(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa))
+        f = dsigma_coherent_baryonic if ns.baryonic else dsigma_coherent
+        return f(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa, ns.A[idx], ns.Z[idx])
+    fp, fn = (dsigma_p_baryonic, dsigma_n_baryonic) if ns.baryonic else (dsigma_p, dsigma_n)
+    return jnp.where(idx == 0, fp(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa),
+                     fn(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa))
 
 
 # --- float32: the recoil in the target's kinetic energy T = E - E_f ----------------------------------------------
@@ -453,18 +530,30 @@ def _dsigma_T(F1, F2, mN, E, T, mdm, mV, alphaprime, kappa):
             / ((mV ** 2 + q2) ** 2 * _p2(E, mdm)))
 
 
-def dsigma_coherent_T(E, T, mdm, mV, alphaprime, kappa, A, Z):
+def _dsigma_T_b(F1, F2, mN, E, T, mdm, mV, alD, kappa):
+    q2 = 2 * mN * T
+    f1, f2 = F1(q2, alD, kappa), F2(q2, alD, kappa)
+    a = 2 * mN * E * (E - T) - mdm ** 2 * T
+    b = -T * ((2 * E - T) ** 2 - 2 * mN * T - 4 * mdm ** 2)
+    c = -T * (mN * T + 2 * mdm ** 2)
+    return alD * (f1 ** 2 * a + f1 * f2 * c - 1.0 / 4.0 * f2 ** 2 * b) / ((mV ** 2 + q2) ** 2 * _p2(E, mdm))
+
+
+def dsigma_coherent_T(E, T, mdm, mV, alphaprime, kappa, A, Z, baryonic=False):
     mass = (A - Z) * MN + Z * MP
     q2 = 2 * mass * T
-    atom = (alphaprime * alphaEM * kappa ** 2 * pi * (4 * E * mass - 2 * T * mass) ** 2
-            / (2 * mass * (mV ** 2 + q2) ** 2 * _p2(E, mdm)))
-    return Z ** 2 * coherent_form_factor(jnp.sqrt(q2), A) ** 2 * atom
+    pref, charge = (alphaprime ** 2 * pi, A) if baryonic else (alphaprime * alphaEM * kappa ** 2 * pi, Z)
+    atom = pref * (4 * E * mass - 2 * T * mass) ** 2 / (2 * mass * (mV ** 2 + q2) ** 2 * _p2(E, mdm))
+    return charge ** 2 * coherent_form_factor(jnp.sqrt(q2), A) ** 2 * atom
 
 
 def dsigma_target_T(ns, idx, E, T):
     """dsigma/dE_f on each row's target, as a function of T."""
     if ns.coherent:
-        return dsigma_coherent_T(E, T, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa, ns.A[idx], ns.Z[idx])
+        return dsigma_coherent_T(E, T, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa, ns.A[idx], ns.Z[idx], ns.baryonic)
+    if ns.baryonic:
+        return jnp.where(idx == 0, _dsigma_T_b(F1Pb, F2Pb, MP, E, T, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa),
+                         _dsigma_T_b(F1Nb, F2Nb, MN, E, T, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa))
     return jnp.where(idx == 0, _dsigma_T(F1P, F2P, MP, E, T, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa),
                      _dsigma_T(F1N, F2N, MN, E, T, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa))
 

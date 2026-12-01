@@ -295,3 +295,23 @@ def test_coherent_nucleon(dump):
     for (A, Z, mass, tmin, tmax, mx, E, tot), mval in zip(t, tmax_):
         got = nucleon._table_point(nucleon._coherent_dsig(A, Z), E, mx, mass, MV, ALD, KAP, tmin, tmax)
         np.testing.assert_allclose(got, (tot, mval), rtol=1e-9, atol=0)
+
+
+def test_baryonic_nucleon(dump):
+    if "baryonic_table" not in dump:
+        pytest.skip("v0_dump.txt predates the NCE_nucleon_baryonic entries (rebuild the harness)")
+    from bdnmc_jax import nucleon
+    from bdnmc_jax.constants import MASS_NEUTRON, MASS_PROTON
+    funcs = (nucleon.dsigma_p_baryonic, nucleon.dsigma_n_baryonic,
+             lambda E, x, mdm, mV, alD, kap: nucleon.dsigma_coherent_baryonic(E, x, mdm, mV, alD, kap, 12.0, 6.0))
+    masses = (MASS_PROTON, MASS_NEUTRON, 11.2593)
+    d = dump["baryonic_dsigma"]
+    ds = np.array([funcs[int(n)](E, Ef, mx, MV, ALD, KAP) for n, mx, E, Ef in d[:, :4]])
+    with np.errstate(divide="ignore"):
+        cond = np.nan_to_num(d[:, 2] / np.abs(d[:, 2] - d[:, 3]), posinf=1e16) + 100
+    fin = np.isfinite(d[:, 4])
+    assert (np.isfinite(ds) == fin).all()
+    close(ds[fin], d[fin, 4], cond[fin])
+    for n, tmin, tmax, mx, E, tot, mval in dump["baryonic_table"]:
+        got = nucleon._table_point(funcs[int(n)], E, mx, masses[int(n)], MV, ALD, KAP, tmin, tmax)
+        np.testing.assert_allclose(got, (tot, mval), rtol=1e-9, atol=0)

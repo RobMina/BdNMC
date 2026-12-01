@@ -14,6 +14,7 @@
 #include "Integrator.h"
 #include "minimization.h"
 #include "../BdNMC_LANL/src/DMNscattering.h"
+#include "../BdNMC_LANL/src/DMNscattering_Baryonic.h"
 #include <functional>
 
 #include <cmath>
@@ -241,5 +242,35 @@ int main() {
                     std::printf("coherent_table_max %.17g\n", mval);
                 }
             }
+    // NCE_nucleon_baryonic (DMNscattering_Baryonic): dsigma/dE_f on proton and neutron and the coherent (A^2) cross
+    // section on an (E, E_f) grid, and table points for proton, neutron and carbon (two windows, two masses)
+    for (double mx : {0.005, 0.02})
+        for (int i = 0; i <= 12; i++) {
+            double E = mx + 0.05 + 8.0 * i / 12.0;
+            for (int n = 0; n < 3; n++) {
+                double mN = n == 0 ? MASS_PROTON : n == 1 ? MASS_NEUTRON : 11.2593;
+                double lo0 = Efmin(E, mx, mN);
+                using namespace std::placeholders;
+                std::function<double(double)> f;
+                if (n == 0) f = std::bind(DMNscattering_Baryonic::dsigmadEdmP, E, _1, mx, mv, alD, kap);
+                else if (n == 1) f = std::bind(DMNscattering_Baryonic::dsigmadEdmN, E, _1, mx, mv, alD, kap);
+                else f = std::bind(DMNscattering_Baryonic::dsigmadEdmP_coherent, E, _1, mx, mv, alD, kap, 12.0, 6.0);
+                for (int j = 0; j <= 10; j++) {
+                    double Ef = lo0 + (E - lo0) * j / 10.0;
+                    std::printf("baryonic_dsigma %d %.17g %.17g %.17g %.17g\n", n, mx, E, Ef, f(Ef));
+                }
+                for (TWindow w : {TWindow{0.0, 1e9}, TWindow{n == 2 ? 0.0001 : 0.035, n == 2 ? 0.05 : 0.9}}) {
+                    double lo = std::max(Efmin(E, mx, mN), E - w.tmax), hi = std::min(E, E - w.tmin);
+                    double tot = DoubleExponential_adapt(f, lo, hi, 100, 0.1, 1e-3), mval = 0;
+                    if (tot != 0) {
+                        std::function<double(double)> flim = std::bind(lim_func_wrapper, _1, 0.0, f, lo, hi);
+                        double a = lo, b = hi, c = mnbrak(a, b, flim), xm = 0;
+                        mval = -1.0 * golden(a, b, c, flim, 1e-10, 1e-20, xm);
+                    }
+                    std::printf("baryonic_table %d %.17g %.17g %.17g %.17g %.17g %.17g\n", n, w.tmin, w.tmax, mx, E,
+                                tot, mval);
+                }
+            }
+        }
     return 0;
 }

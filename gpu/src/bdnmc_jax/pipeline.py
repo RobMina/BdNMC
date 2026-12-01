@@ -118,10 +118,10 @@ def _detector_and_signal(card, parent_sampler):
         raise ValueError(f"parent_sampler {parent_sampler!r} not in {PARENT_SAMPLERS}")
     if card.model not in ("Dark_Photon", "Dark_Photon_DM"):
         raise NotImplementedError(f"model {card.model}")
-    if card.signal_channel not in ("NCE_electron", "NCE_nucleon"):
+    if card.signal_channel not in ("NCE_electron", "NCE_nucleon", "NCE_nucleon_baryonic"):
         raise NotImplementedError(f"signal channel {card.signal_channel}")
     det = detector.from_card(card)
-    if card.signal_channel == "NCE_nucleon":
+    if card.signal_channel in ("NCE_nucleon", "NCE_nucleon_baryonic"):
         return det, _nucleon_signal(card)
     sc = electron.ElectronScatter(card.mass_dm, card.mass_v, card.epsilon, card.alpha_d,
                                   card.min_scatter_energy, card.max_scatter_energy,
@@ -138,7 +138,7 @@ def _nucleon_signal(card):
            card.min_scatter_angle, card.max_scatter_angle, card.get("dm_energy_resolution", 0.1),
            card.get("max_dm_energy", card.beam_energy),
            tuple((m.proton_number, m.neutron_number, m.number_density, m.mass) for m in card.materials),
-           card.keymap.get("coherent") == "true", PRECISION)
+           card.keymap.get("coherent") == "true", card.signal_channel, PRECISION)
     if key not in _NUCLEON_CACHE:
         _NUCLEON_CACHE[key] = nucleon.build(card)
     return _NUCLEON_CACHE[key]
