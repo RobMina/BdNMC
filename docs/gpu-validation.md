@@ -4,9 +4,9 @@ How the JAX port in [`gpu/`](../gpu) is checked against stock BdNMC, and the res
 G1 A100 node) are described in [test-environments.md](test-environments.md); throughput is in
 [gpu-performance.md](gpu-performance.md).
 
-**Status (2026-11-30).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
+**Status (2026-12-01).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
 `DecayDM` and off-shell `DecayDM_Off_Shell`, and proton bremsstrahlung (`V_decay` with `proton_brem`); sphere,
-cylinder and cuboid detectors; `NCE_electron`; one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
+cylinder and cuboid detectors; `NCE_electron` and incoherent `NCE_nucleon`; one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
 - **pi0, `parent_sampler="stock"`** (the default) passes V0, V1 and V2 on CPU (L1) and on an A100 (G1).
 - **pi0, `parent_sampler="envelope"`** is validated on G1 under a pre-declared repeat rule, after failing V2 once
   (see [below](#the-envelope-sampler)).
@@ -35,7 +35,9 @@ cylinder and cuboid detectors; `NCE_electron`; one or several production channel
 - **Card options** (`dist_mod position_offset`, `max_meson_momentum`, Sanford-Wang parameter files, `timing_cut`)
   pass V1 and V2 against stock on G2 in float64 and float32 at the first attempt; float32 against float64 misses
   one V2 statistic ([below](#card-options), 2026-11-30).
-- **Not validated yet:** other signals and models ([list](#not-validated-yet)).
+- **NCE_nucleon** (incoherent) passes V1 and V2 against stock on G2 in float64 and float32 at the first attempt;
+  float32 against float64 misses one tail statistic ([below](#nce_nucleon), 2026-12-01).
+- **Not validated yet:** coherent `NCE_nucleon`, the other signals, and other models ([list](#not-validated-yet)).
 - **Event output** (text and HDF5) is tested for format and content ([Unit tests](#unit-tests)); it does not change
   the physics.
 
@@ -649,6 +651,48 @@ unchanged from `v_config.json`. Each point is a validated card with one option a
   checks them. `max_meson_momentum` and the offsets change no function, and stock's timing factor is in `main.cpp`
   (not in the library), so they are checked by unit tests against stock's expressions.
 
+### NCE_nucleon
+
+`signal_channel NCE_nucleon` (incoherent, kinetic mixing: `Nucleon_Scatter` with BdNMC_LANL's `DMNscattering`
+cross sections and BBA-03 form factors). The port reproduces stock's setup-time tables (the DM-energy grid by
+repeated addition, the double-exponential integrals at precision 1e-3, the maxima by `mnbrak` and `golden`), its
+linear interpolation spaced evenly over [E_min, `max_dm_energy`] whatever the grid's real step (a stretch of 1.07 %
+at 8.9 GeV and 0.08 % at 120 GeV with the default 0.1 GeV, 5.1 % at the coarse point), the proton/neutron choice by
+their cross-section share, the drop of a DM whose chosen nucleon has an empty final-energy window (after its accept,
+as stock), and the clipped rejection for the final DM energy. `gpu/validation/v_config_nucleon.json` (written by
+`phase0/make_nucleon_cards.py --freeze` after a rate probe, before the first comparison): criteria copied
+unchanged from `v_config.json`; the V2 recoil variables (`E_e`, `theta_e`, ...) are the nucleon's.
+
+| Point | From | Nucleon kinetic energy |
+|---|---|---|
+| `mb_pi0_nucleon` (m_chi 5, 20 MeV), `mb_brem_nucleon` | `mb_pi0_m005`, `mb_pi0_m020`, `mb_brem_m005` | 0.035-0.9 GeV |
+| `he_pi0_nucleon_cuboid` (5, 45 MeV), `he_brem_nucleon_cuboid`, `he_list_nucleon_cuboid` | the `he` cards | 0.035-2 GeV |
+| `mb_pi0_nucleon_coarse` | `mb_pi0_m005`, `dm_energy_resolution 0.3`, `max_dm_energy 6` | 0.035-0.9 GeV |
+
+- **Port runs:** 2e9 trials per `mb_pi0` point, 8e7 per other point (`V_SET=nucleon`), float64 and float32, on G2.
+- **References:** 5e5 events per point in 4 or 8 parts and 8 weighted replicas per point, on C1 (108 runs).
+
+| Configuration | Env | Commit | V1: max \|pull\| / mean pull / chi2 p | V2: KS p / min p / max tail pull | Result |
+|---|---|---|---|---|---|
+| float64 | G2 | `d692533` | 1.52 / +0.09 / 0.64 | 0.30 / 0.003 / 2.11 | **pass** |
+| float32 | G2 | `d692533` | 1.87 / +0.17 / 0.57 | 0.71 / 0.00097 / 2.29 | **pass** |
+| float32 against float64 | G2 | `d692533` | 0.75 / +0.00 / 0.97 | 0.19 / 0.00036 / 3.21 | V1 passes; V2 **fails** (one tail pull above 3) |
+
+- **Per point (float64):** port / stock weighted - 1 within -0.16 % and +0.14 %, the coarse point +0.03 % (so the
+  5 % stretch is reproduced). float32 within -0.21 % and +0.12 %.
+- **V2 against stock:** no histogram failed closed; float64 1 of 112 p-values below 0.05 (5.6 expected), float32 4.
+- **float32 against float64:** the failure is the high-energy nucleon tail (`E_e`) at `mb_pi0_nucleon_m020`: 1.027 %
+  of the float32 weight above the float64 sample's 99 % point, pull 3.21 (limit 3). Against stock the two precisions
+  are -1.03 (float64) and +0.47 (float32) there; the direct comparison, with only the port's (larger) samples, puts
+  them 3.2 sigma apart. Among the 16 tail tests one value this large comes up by chance about 2 % of the time. It is
+  counted as a failure, as the frozen rule says; float64 and float32 against stock pass everywhere.
+- **Secondary:** within its tolerance at every point (stock unweighted within 0.23 % of the port's weighted `se`).
+- **Stock's events:** the recoil line is `proton` or `neutron` (`extract_stock.py` reads both); a 120 GeV part had
+  92 % protons, as the carbon and hydrogen of these cards give.
+- **V0:** the four form factors on a q^2 grid across the fits' breaks at 6 and 10 GeV^2; dsigma/dE_f for proton and
+  neutron, Efmin and Ef_to_N_Theta on an (E, E_f) grid at three masses; and 104 whole table points built with stock's
+  own `DoubleExponential_adapt`, `mnbrak` and `golden` (two kinetic windows, two masses), within 1e-9 (CI, 16 tests).
+
 ### V1 and V2 on a V100
 
 The five V sets rerun unchanged (same points, trials and seeds, frozen configs; commit `51d982f`, float64, stock
@@ -809,6 +853,11 @@ request, environment C1 in [test-environments.md](test-environments.md)):
   - the (s, theta) sampler follows its density, and the bar covers a V pole inside the window;
   - decay kinematics in the meson frame (with stock's x-z-plane V* direction) and momentum conservation in the lab;
   - on-shell cards are unchanged.
+- **NCE_nucleon** (`test_nucleon.py`): host and device cross sections and form factors agree (and the fits'
+  breaks at 6 and 10 GeV^2); the grid by addition and the stretched interpolation; a table point's maximum and
+  integral against dense sampling; events conserve energy and momentum, carry nucleon masses, stay in the kinetic
+  window and split proton/neutron by the cross-section share; empty windows drop the DM; text output names the
+  nucleon; coherent mode is refused.
 - **Card options** (`test_card_options.py`): offsets read with stoi and added up, a zero offset changes nothing,
   an offset equals the detector moved back by it (pi0 and brem), the vector mesons' offset reaches the meson only, a
   list's positions plus the offset; `max_meson_momentum` caps BMPT, is refused above its kinematic limit and is
@@ -827,5 +876,5 @@ copied into that job's code tree.
 - the envelope sampler with off-shell decays or with `particle_list` (not run), and the brem envelope in float32;
 - off-shell eta decay in V1/V2 (only pi0 has reference points);
 - V2 of the parent histograms for `particle_list` (see [above](#particle_list));
-- signal channels other than `NCE_electron`, and models other than
+- coherent `NCE_nucleon` and signal channels other than `NCE_electron` and `NCE_nucleon`, and models other than
   `Dark_Photon`.
