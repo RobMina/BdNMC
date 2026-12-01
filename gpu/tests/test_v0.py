@@ -284,10 +284,13 @@ def test_coherent_nucleon(dump):
         cond = np.nan_to_num(10.0 / x ** 2, posinf=1.0) + 10
     close(got, ff[:, 2], cond)
     d = dump["coherent_dsigma"]
-    ds = [nucleon.dsigma_coherent(E, Ef, mx, MV, ALD, KAP, A, Z) for A, Z, mx, E, Ef in d[:, :5]]
+    ds = np.array([nucleon.dsigma_coherent(E, Ef, mx, MV, ALD, KAP, A, Z) for A, Z, mx, E, Ef in d[:, :5]])
     with np.errstate(divide="ignore"):
         cond = np.nan_to_num(d[:, 3] / np.abs(d[:, 3] - d[:, 4]), posinf=1e16) + 100
-    close(ds, d[:, 5], cond)
+    # E_f at the top of the grid can round above E: NaN in both codes (sqrt of a negative q^2)
+    fin = np.isfinite(d[:, 5])
+    assert (np.isfinite(ds) == fin).all()
+    close(ds[fin], d[fin, 5], cond[fin])
     t, tmax_ = dump["coherent_table"], dump["coherent_table_max"][:, 0]
     for (A, Z, mass, tmin, tmax, mx, E, tot), mval in zip(t, tmax_):
         got = nucleon._table_point(nucleon._coherent_dsig(A, Z), E, mx, mass, MV, ALD, KAP, tmin, tmax)

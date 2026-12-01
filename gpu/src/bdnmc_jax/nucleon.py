@@ -187,8 +187,10 @@ def dsigma_coherent(E, Edm, mdm, mV, alphaprime, kappa, A, Z):
     """dsigmadEdmP_coherent: Z^2 F(q)^2 x the point-nucleus cross section, with the nucleus mass (A - Z) m_n + Z m_p
     (not the card's material mass, which stock uses for the kinematics)."""
     mass = (A - Z) * MN + Z * MP
-    return Z ** 2 * coherent_form_factor(_xp(E).sqrt(2 * mass * (E - Edm)), A) ** 2 * dsigma_atom(
-        E, Edm, mdm, mV, alphaprime, kappa, mass)
+    q2 = 2 * mass * (E - Edm)
+    # stock's sqrt of a q^2 rounded below 0 (E_f a hair above E) is NaN; math.sqrt would raise
+    q = (math.sqrt(q2) if q2 >= 0 else math.nan) if isinstance(q2, (float, int)) else jnp.sqrt(q2)
+    return Z ** 2 * coherent_form_factor(q, A) ** 2 * dsigma_atom(E, Edm, mdm, mV, alphaprime, kappa, mass)
 
 
 # --- the setup-time tables (Nucleon_Scatter::generate_cross_sections, cross_gen_handler) ------------------------

@@ -17,9 +17,9 @@ PARENTS = ("pion", "eta", "rho", "omega", "phi")
 
 
 def extract(path):
-    """The recoil target line is the one right after `Recoil_DM` (probscatter inserts the target, then the recoil DM,
-    right after the DM): `electron`, `proton`, `neutron`, or, coherent NCE_nucleon, the material's name. Its name is
-    kept in `target_name` when it is not an electron."""
+    """The recoil target line: `electron`, `proton` or `neutron` wherever it is, or (coherent NCE_nucleon, named by
+    its material) the line right after `Recoil_DM` (probscatter inserts the target, then the recoil DM, right after
+    the DM). Its name is kept in `target_name` when it is not an electron."""
     e, dm, par, vtx, names = [], [], [], [], []
     last_dm = last_pion = None
     prev = None
@@ -36,7 +36,7 @@ def extract(path):
                 last_pion = [float(x) for x in tok[1:5]]
             elif name == "DM":
                 last_dm = [float(x) for x in tok[1:5]]
-            elif prev == "Recoil_DM" and name not in ("V", "Recoil_DM"):
+            elif name in ("electron", "proton", "neutron") or (prev == "Recoil_DM" and name not in ("V", "Recoil_DM")):
                 if last_dm is None or last_pion is None:
                     raise ValueError(f"{name} without DM/pion: {line!r}")
                 names.append(name)
