@@ -13,6 +13,7 @@
 # 8e7 (the others) trials each; V_SET=cardopts the nine card-option points (v_config_cardopts.json: position
 # offsets, max_meson_momentum, Sanford-Wang parameter files, timing cuts), 2e9 (mb), 2e8 (the two max_meson_momentum
 # points) and 8e7 (the other he points); V_SET=nucleon the eight NCE_nucleon points (v_config_nucleon.json), 2e9
+# (mb pi0) and 8e7 (the others); V_SET=coherent the seven coherent NCE_nucleon points (v_config_coherent.json), 2e9
 # (mb pi0) and 8e7 (the others).
 set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -56,6 +57,9 @@ case ${V_SET:-pi0} in
                     he_pi0_nucleon_cuboid_m005:80000000 he_pi0_nucleon_cuboid_m045:80000000
                     he_brem_nucleon_cuboid_m005:80000000 he_list_nucleon_cuboid_m005:80000000
                     mb_pi0_nucleon_coarse_m005:2000000000" ;;
+    coherent) specs="mb_pi0_coherent_m005:2000000000 mb_pi0_coherent_m020:2000000000 mb_brem_coherent_m005:80000000
+                     he_pi0_coherent_cuboid_m005:80000000 he_brem_coherent_cuboid_m005:80000000
+                     he_pi0_coherent_argon_cuboid_m005:80000000 mb_pi0_coherent_coarse_m005:2000000000" ;;
     *) echo "unknown V_SET ${V_SET}"; exit 2 ;;
 esac
 for spec in $specs; do
