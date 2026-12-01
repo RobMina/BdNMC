@@ -1,0 +1,385 @@
+"""DM-nucleon elastic scattering, `NCE_nucleon` (stock src/Nucleon_Scatter.cpp, with the cross sections of
+BdNMC_LANL src/DMNscattering.cpp).
+
+The cross-section functions below are a translation of BdNMC_LANL's DMNscattering.cpp, which carries this notice:
+
+    BSD 3-Clause License
+    Copyright (c) 2021, Los Alamos National Laboratory
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+    following conditions are met:
+    1. Redistributions of source code must retain the above copyright notice, this list of conditions and the
+       following disclaimer.
+    2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the
+       following disclaimer in the documentation and/or other materials provided with the distribution.
+    3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote
+       products derived from this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED
+    WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+    PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
+    DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+    PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+    OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+    DAMAGE.
+
+The functions are written once for both host scalars (Python floats, for the setup-time tables) and device arrays
+(jax.numpy, for sampling): only arithmetic and `_sel`. Energies are total DM energies; the card's
+`min_scatter_energy`/`max_scatter_energy` bound the nucleon's kinetic energy E - E_f.
+
+What stock does, and the port reproduces:
+- **Tables:** at setup, for E on the grid E_min, E_min + dE, ... while <= E_max (E_min = m_chi + dE / 100,
+  E_max = `max_dm_energy`, default the beam energy; dE = `dm_energy_resolution`, default 0.1 GeV; the grid by
+  repeated addition), the integrated cross section (double-exponential rule, precision 1e-3) and the maximum of
+  dsigma/dE_f (bracketing and golden-section search) for proton and neutron.
+- **Interpolation:** `Linear_Interpolation` spaces its table evenly over [E_min, E_max], (E_max - E_min) / (n - 1),
+  although the points were computed every dE: when E_max - E_min is not a multiple of dE the table is stretched
+  (stock's behaviour, kept). Zero outside [E_min, E_max].
+- **Probability:** L (cm) x 3.89e-28 x (sigma_p(E) n_p + sigma_n(E) n_n), n_p and n_n the detector's proton and
+  neutron number densities.
+- **Recoil:** proton with probability sigma_p n_p / (sigma_p n_p + sigma_n n_n), else neutron; if that nucleon's
+  E_f window is empty the DM is dropped (probscatter returns false after its accept). E_f by rejection on
+  [E_f min, E_f max] against max(dsigma(E_f max), interpolated maximum); values above that bar are accepted with
+  probability 1 (stock's clipping, kept).
+"""
+from dataclasses import dataclass, field, fields
+import math
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from .branching import double_exponential_adapt
+from .constants import MASS_NEUTRON as MN, MASS_PROTON as MP, alphaEM, convGeV2cm2, convmcm, pi
+
+# Form-factor fit parameters (hep-ex/0308005), DMNscattering.cpp.
+aEN, bEN, mup, mun, MV2 = 0.942, 4.61, 2.793, -1.913, 0.71
+aEP = (1, 3.253, 1.422, 0.08582, 0.3318, -0.09371, 0.01076)
+aMP = (1, 3.104, 1.428, 0.1112, -0.006981, 0.0003705, -0.7063 * 10 ** -5)
+aMN = (1, 3.043, 0.8548, 0.6806, -0.1287, 0.008912, 0)
+GEP0, GMP0, GMN0 = 1, mup, mun
+
+
+def _sel(c, a, b):
+    """a where c else b: Python's conditional for host scalars, jnp.where for arrays."""
+    if isinstance(c, (bool, np.bool_)):
+        return a if c else b
+    return jnp.where(c, a, b)
+
+
+def _poly(a, q2):
+    return 1 + a[1] * q2 + a[2] * q2 ** 2 + a[3] * q2 ** 3 + a[4] * q2 ** 4 + a[5] * q2 ** 5 + a[6] * q2 ** 6
+
+
+def GEPact(q2):
+    return GEP0 / _poly(aEP, q2)
+
+
+def GMP03(q2):
+    return GMP0 / _poly(aMP, q2)
+
+
+def GEP03(q2):
+    # the fit changes at q^2 = 6 GeV^2
+    return _sel(q2 < 6, GEPact(q2), GMP03(q2) * GEPact(6) / GMP03(6))
+
+
+def GEN03(q2):
+    return -mun * aEN * q2 / (4 * MN * MN) / (1 + bEN * q2 / (4 * MN * MN)) / (1 + q2 / MV2) ** 2
+
+
+def GMN03(q2):
+    return GMN0 / _poly(aMN, q2)
+
+
+def F1P(q2):
+    return _sel(q2 > 10, 0.0, (GEP03(q2) + q2 / (4 * MP ** 2) * GMP03(q2)) / (1 + q2 / (4 * MP ** 2)))
+
+
+def F2P(q2):
+    return _sel(q2 > 10, 0.0, (GMP03(q2) - GEP03(q2)) / (1 + q2 / (4 * MP ** 2)))
+
+
+def F1N(q2):
+    return _sel(q2 > 10, 0.0, (GEN03(q2) + q2 / (4 * MN ** 2) * GMN03(q2)) / (1 + q2 / (4 * MN ** 2)))
+
+
+def F2N(q2):
+    return _sel(q2 > 10, 0.0, (GMN03(q2) - GEN03(q2)) / (1 + q2 / (4 * MN ** 2)))
+
+
+def _A(E, Edm, mdm, mN):
+    return 2 * mN * E * Edm - mdm ** 2 * (E - Edm)
+
+
+def _B(E, Edm, mdm, mN):
+    return (Edm - E) * ((Edm + E) ** 2 + 2 * mN * (Edm - E) - 4 * mdm ** 2)
+
+
+def _C(E, Edm, mdm, mN):
+    return (Edm - E) * (mN * (E - Edm) + 2 * mdm ** 2)
+
+
+def _dsigma(F1, F2, mN, E, Edm, mdm, mV, alphaprime, kappa):
+    q2 = 2 * mN * (E - Edm)
+    f1, f2 = F1(q2), F2(q2)
+    return (alphaprime * alphaEM * kappa ** 2 * 4 * pi
+            * (f1 ** 2 * _A(E, Edm, mdm, mN) + f1 * f2 * _C(E, Edm, mdm, mN) - 1.0 / 4.0 * f2 ** 2 * _B(E, Edm, mdm, mN))
+            / ((mV ** 2 + 2 * mN * (E - Edm)) ** 2 * (E * E - mdm ** 2)))
+
+
+def dsigma_p(E, Edm, mdm, mV, alphaprime, kappa):
+    """dsigmadEdmP: dsigma / dE_f on a proton, E and E_f the initial and final DM energies (GeV^-3)."""
+    return _dsigma(F1P, F2P, MP, E, Edm, mdm, mV, alphaprime, kappa)
+
+
+def dsigma_n(E, Edm, mdm, mV, alphaprime, kappa):
+    """dsigmadEdmN: on a neutron."""
+    return _dsigma(F1N, F2N, MN, E, Edm, mdm, mV, alphaprime, kappa)
+
+
+def efmin(Edm, mdm, mN):
+    """Efmin: the lowest final DM energy (backward scattering)."""
+    return (2 * mN * mdm * mdm + Edm * (mN * mN + mdm * mdm)) / (2 * Edm * mN + mN * mN + mdm * mdm)
+
+
+def ef_to_n_theta(En, Ef, mdm, m):
+    """Ef_to_N_Theta: the nucleon's angle to the incoming DM."""
+    x = (En * (En + m - Ef) - m * Ef) / jnp.sqrt(En * En - mdm * mdm) / jnp.sqrt((En + m - Ef) ** 2 - m * m)
+    if x.dtype == jnp.float32:
+        x = jnp.clip(x, -1.0, 1.0)  # as theta_ee: float32 rounding at the window's ends; float64 is left as stock
+    return jnp.arccos(x)
+
+
+# --- the setup-time tables (Nucleon_Scatter::generate_cross_sections, cross_gen_handler) ------------------------
+
+GOLD, GLIMIT, TINY = 1.618034, 100, 1e-20
+R_GOLD = 0.61803399
+C_GOLD = 1.0 - R_GOLD
+
+
+def mnbrak(ax, bx, func):
+    """minimization.cpp mnbrak (stock's adaptation of Numerical Recipes' bracketing), step for step. Returns
+    (ax, bx, cx): stock passes ax and bx by reference and changes them."""
+    fa = func(ax) + 0.0
+    fb = func(bx) + 0.0
+    if fb > fa:
+        ax, bx, fa, fb = bx, ax, fb, fa
+    cx = bx + GOLD * (bx - ax)
+    fc = func(cx) + 0.0
+    if fb == 0 and fc == 0:
+        return ax, bx, cx
+    while fb >= fc:
+        r = (bx - ax) * (fb - fc)
+        q = (bx - cx) * (fb - fa)
+        u = bx - ((bx - cx) * q - (bx - ax) * r) / (2.0 * math.copysign(max(abs(q - r), TINY), q - r))
+        ulim = bx + GLIMIT * (cx - bx)
+        if (bx - u) * (u - cx) > 0:
+            fu = func(u)
+            if fu < fc:
+                ax, fa, bx, fb = bx, fb, u, fu
+                return ax, bx, cx
+            elif fu > fb:
+                cx, fc = u, fu
+                return ax, bx, cx
+            u = cx + GOLD * (cx - bx)
+            fu = func(u)
+        elif (cx - u) * (u - ulim) > 0:
+            fu = func(u)
+            if fu < fc:
+                bx, cx = cx, u
+                u = cx + GOLD * (cx - bx)
+                fb, fc = fc, fu
+                fu = func(u)
+        elif (u - ulim) * (ulim - cx) >= 0:
+            u = ulim
+            fu = func(u)
+        else:
+            u = cx + GOLD * (cx - bx)
+            fu = func(u)
+        ax, bx, cx, fa, fb, fc = bx, cx, u, fb, fc, fu
+    return ax, bx, cx
+
+
+def golden(ax, bx, cx, f, frac_tol, abs_tol):
+    """minimization.cpp golden, step for step; returns the minimum value."""
+    x0, x3 = ax, cx
+    if abs(cx - bx) > abs(bx - ax):
+        x1, x2 = bx, bx + C_GOLD * (cx - bx)
+    else:
+        x2, x1 = bx, bx - C_GOLD * (bx - ax)
+    f1, f2 = f(x1), f(x2)
+    while abs(x3 - x0) > frac_tol * (abs(x1) + abs(x2)) and abs(x3 - x0) > abs_tol:
+        if f2 < f1:
+            x0, x1 = x1, x2
+            x2 = R_GOLD * x1 + C_GOLD * x3
+            f1, f2 = f2, f(x2)
+        else:
+            x3, x2 = x2, x1
+            x1 = R_GOLD * x2 + C_GOLD * x0
+            f2, f1 = f1, f(x1)
+    return f1 if f1 < f2 else f2
+
+
+def scat_max(E, t_min):
+    """Nucleon_Scatter::scatmax: the highest final DM energy, min(E, E - T_min)."""
+    return min(E, E - t_min) if isinstance(E, float) else jnp.minimum(E, E - t_min)
+
+
+def scat_min(E, mdm, mN, t_max):
+    """Nucleon_Scatter::scatmin: max(Efmin, E - T_max)."""
+    lo = efmin(E, mdm, mN)
+    return max(lo, E - t_max) if isinstance(E, float) else jnp.maximum(lo, E - t_max)
+
+
+def _table_point(dsig, E, mdm, mN, mV, alD, kap, t_min, t_max):
+    """cross_gen_handler at one grid energy: (integrated cross section, maximum of dsigma/dE_f)."""
+    def f(x):
+        return dsig(E, x, mdm, mV, alD, kap)
+    lo, hi = scat_min(E, mdm, mN, t_max), scat_max(E, t_min)
+    total = double_exponential_adapt(f, lo, hi, 100, 0.1, 1e-3)
+    if total == 0:
+        return 0.0, 0.0
+
+    def flim(x):  # lim_func_wrapper: 0 outside [lo, hi], -f inside
+        return 0.0 if (x < lo or x > hi) else -1.0 * f(x)
+    a, b, c = mnbrak(lo, hi, flim)
+    return total, -1.0 * golden(a, b, c, flim, 1e-10, 1e-20)
+
+
+def energy_grid(e_min, e_max, e_res):
+    """`for(double iter=Edmmin; iter<=Edmmax; iter+=Edmres)`: the points by repeated addition."""
+    out, x = [], e_min
+    while x <= e_max:
+        out.append(x)
+        x += e_res
+    return out
+
+
+def tables(mdm, mV, alD, kap, t_min, t_max, e_min, e_max, e_res):
+    """generate_cross_sections: (grid, sigma_p, sigma_n, max_p, max_n) as float64 arrays."""
+    grid = energy_grid(e_min, e_max, e_res)
+    if len(grid) < 2:
+        raise ValueError(f"NCE_nucleon: fewer than two DM energies in [{e_min:g}, {e_max:g}] at resolution "
+                         f"{e_res:g} (stock's interpolation divides by zero)")
+    sp, sn, mp_, mn_ = [], [], [], []
+    for E in grid:
+        a, b = _table_point(dsigma_p, E, mdm, MP, mV, alD, kap, t_min, t_max)
+        c, d = _table_point(dsigma_n, E, mdm, MN, mV, alD, kap, t_min, t_max)
+        sp.append(a), mp_.append(b), sn.append(c), mn_.append(d)
+    return tuple(np.array(v, dtype=np.float64) for v in (grid, sp, sn, mp_, mn_))
+
+
+@dataclass(frozen=True)
+class NucleonScatter:
+    m_dm: float
+    m_v: float
+    kappa: float
+    alpha_d: float
+    t_min: float  # the nucleon's kinetic-energy window (the card's min/max_scatter_energy)
+    t_max: float
+    x_min: float  # Linear_Interpolation: xmin, xmax and its spacing (xmax - xmin) / (n - 1)
+    x_max: float
+    x_res: float
+    sig_p: object  # (n + 1,) tables, padded with stock's trailing 0
+    sig_n: object
+    max_p: object
+    max_n: object
+    n_p: float  # detector proton and neutron number densities (per cm^3)
+    n_n: float
+    min_angle: float = 0.0
+    max_angle: float = 2.1 * pi
+
+
+jax.tree_util.register_dataclass(NucleonScatter, data_fields=[f.name for f in fields(NucleonScatter)], meta_fields=[])
+
+
+def build(card, dtype=None):
+    """The NCE_nucleon signal (Kinetic_Mixing::Prepare_Signal_Channel; incoherent, `Kinetic_V` cross sections)."""
+    e_res = card.get("dm_energy_resolution", 0.1)
+    e_max = card.get("max_dm_energy", card.beam_energy)
+    e_min = max(card.mass_dm + e_res / 100.0, card.mass_dm)
+    t_min, t_max = card.min_scatter_energy, card.max_scatter_energy
+    grid, sp, sn, mxp, mxn = tables(card.mass_dm, card.mass_v, card.alpha_d, card.epsilon, t_min, t_max, e_min, e_max,
+                                    e_res)
+    pad = lambda v: jnp.asarray(np.append(v, 0.0), dtype=dtype)  # noqa: E731
+    n_p = sum(m.proton_number * m.number_density for m in card.materials)
+    n_n = sum(m.neutron_number * m.number_density for m in card.materials)
+    return NucleonScatter(card.mass_dm, card.mass_v, card.epsilon, card.alpha_d, t_min, t_max, e_min, e_max,
+                          (e_max - e_min) / (len(grid) - 1), pad(sp), pad(sn), pad(mxp), pad(mxn), n_p, n_n,
+                          card.min_scatter_angle, card.max_scatter_angle)
+
+
+def interpolate(ns, table, x):
+    """Linear_Interpolation::Interpolate, elementwise."""
+    index = (x - ns.x_min) / ns.x_res
+    n = table.shape[0] - 1  # the table without its trailing 0
+    lo = jnp.clip(jnp.floor(index).astype(jnp.int32), 0, n - 1)
+    lo_f = jnp.floor(index)
+    val = (lo_f + 1 - index) * table[lo] + (index - lo_f) * table[lo + 1]
+    return jnp.where((x < ns.x_min) | (x > ns.x_max), 0.0, val)
+
+
+def xdm(ns, E):
+    """(sigma_p n_p, sigma_n n_n) at DM energy E."""
+    return interpolate(ns, ns.sig_p, E) * ns.n_p, interpolate(ns, ns.sig_n, E) * ns.n_n
+
+
+def scatter_probability(ns, E, L):
+    """Nucleon_Scatter::probscatter's prob: L (m) x 100 x 3.89e-28 x (sigma_p n_p + sigma_n n_n)."""
+    xp, xn = xdm(ns, E)
+    return convmcm * L * convGeV2cm2 * (xp + xn)
+
+
+def recoil(ns, key, key_choice, key_phi, dm, live, max_rounds=10_000):
+    """Nucleon_Scatter::probscatter(det, DM, Nucleon) after its accept, and scatterevent, for each candidate DM.
+
+    Returns (nucleon four-momentum, Recoil_DM four-momentum, target (0 proton, 1 neutron), scattered, done): a DM
+    whose chosen nucleon has an empty E_f window is not scattered (stock's probscatter returns false there), and
+    `done` is False only for a row whose rejection loop ran out of rounds. Only `live` rows (prob > 0) are sampled.
+    Random numbers: the proton/neutron choice, then (E_f, accept) pairs, then phi, from their own keys."""
+    from . import rng
+    from .kinematics import phi, rotate_y, rotate_z, theta
+    E = dm[:, 0]
+    k = dm.shape[0]
+    xp, xn = xdm(ns, E)
+    proton = xp / (xn + xp) >= jax.random.uniform(key_choice, (k,), dtype=rng.FLOAT)
+    mN = jnp.where(proton, MP, MN)
+    hi = scat_max(E, ns.t_min)
+    lo = scat_min(E, ns.m_dm, mN, ns.t_max)
+    scattered = live & ~(hi < lo)
+
+    def dsig(x):
+        return jnp.where(proton, dsigma_p(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa),
+                         dsigma_n(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa))
+    xmax = jnp.where(proton, interpolate(ns, ns.max_p, E), interpolate(ns, ns.max_n, E))
+    bar = jnp.maximum(dsig(hi), xmax)
+
+    def cond(st):
+        xe, done, r = st
+        return jnp.any(~done) & (r < max_rounds)
+
+    def body(st):
+        xe, done, r = st
+        u = jax.random.uniform(jax.random.fold_in(key, r), (k, 2), dtype=rng.FLOAT)
+        x = u[:, 0] * (hi - lo) + lo
+        acc = ~done & (dsig(x) / bar > u[:, 1])
+        return jnp.where(acc, x, xe), done | acc, r + 1
+
+    xe, done, _ = jax.lax.while_loop(cond, body, (jnp.where(scattered, 0.0, hi), ~scattered, 0))
+    th = ef_to_n_theta(E, xe, ns.m_dm, mN)
+    ph = jax.random.uniform(key_phi, (k,), dtype=rng.FLOAT) * 2 * pi
+    pN = jnp.sqrt((E + mN - xe) ** 2 - mN ** 2)
+    px, py, pz = pN * jnp.sin(th) * jnp.cos(ph), pN * jnp.sin(th) * jnp.sin(ph), jnp.cos(th) * pN
+    n4 = jnp.stack([jnp.sqrt(mN * mN + px * px + py * py + pz * pz), px, py, pz], axis=-1)
+    n4 = rotate_z(rotate_y(n4, theta(dm)), phi(dm))
+    # a DM that does not scatter (prob 0, or an empty E_f window) has no nucleon: zero, so that the pipeline's
+    # finiteness check sees only sampled rows
+    n4 = jnp.where(scattered[:, None], n4, 0.0)
+    rp = dm[:, 1:] - n4[:, 1:]
+    r4 = jnp.concatenate([jnp.sqrt(ns.m_dm ** 2 + rp[:, 0] ** 2 + rp[:, 1] ** 2 + rp[:, 2] ** 2)[:, None], rp], axis=-1)
+    ang = theta(n4)
+    ang_ok = ((ns.min_angle <= 0) | (ang > ns.min_angle)) & ((ns.max_angle > 2 * pi) | (ang < ns.max_angle))
+    return n4, r4, jnp.where(proton, 0, 1).astype(jnp.int32), scattered & ang_ok, done

@@ -11,6 +11,10 @@
 #include "Proton_Brem_Distribution.h"
 #include "constants.h"
 #include "Parameter.h"
+#include "Integrator.h"
+#include "minimization.h"
+#include "../BdNMC_LANL/src/DMNscattering.h"
+#include <functional>
 
 #include <cmath>
 #include <cstdio>
@@ -159,5 +163,48 @@ int main() {
             std::printf("sanfordwang_params %.17g %.17g %.17g %.17g\n", p, th,
                         std::sin(th) * (swp.swpim(p, th) + swp.swpip(p, th)), std::sin(th) * swp.swK(p, th));
         }
+    // NCE_nucleon (BdNMC_LANL DMNscattering): form factors on a q^2 grid across the fit's breaks at 6 and 10 GeV^2;
+    // dsigma/dE_f on proton and neutron, Efmin and Ef_to_N_Theta on an (E, E_f) grid; and whole table points as
+    // Nucleon_Scatter::cross_gen_handler builds them (DoubleExponential_adapt 100, 0.1, 1e-3; mnbrak and golden on
+    // lim_func_wrapper), for the kinetic window [0, 1e9] and [0.035, 0.9]
+    for (int i = 0; i <= 120; i++) {
+        double q2 = 12.0 * i / 120.0;
+        std::printf("nucleon_ff %.17g %.17g %.17g %.17g %.17g\n", q2, F1P(q2), F2P(q2), F1N(q2), F2N(q2));
+    }
+    const double mpn[2] = {MASS_PROTON, MASS_NEUTRON};
+    for (double mx : {0.005, 0.02, 0.1})
+        for (int i = 0; i <= 30; i++) {
+            double E = mx + 0.002 + 10.0 * std::pow(i / 30.0, 2);
+            for (int n = 0; n < 2; n++) {
+                double lo = Efmin(E, mx, mpn[n]);
+                std::printf("nucleon_efmin %d %.17g %.17g %.17g\n", n, mx, E, lo);
+                for (int j = 0; j <= 10; j++) {
+                    double Ef = lo + (E - lo) * j / 10.0;
+                    double ds = n == 0 ? dsigmadEdmP(E, Ef, mx, mv, alD, kap) : dsigmadEdmN(E, Ef, mx, mv, alD, kap);
+                    std::printf("nucleon_dsigma %d %.17g %.17g %.17g %.17g %.17g\n", n, mx, E, Ef, ds,
+                                Ef_to_N_Theta(E, Ef, mx, mpn[n]));
+                }
+            }
+        }
+    struct Window { double tmin, tmax; };
+    for (Window w : {Window{0.0, 1e9}, Window{0.035, 0.9}})
+        for (double mx : {0.005, 0.02})
+            for (int i = 0; i <= 12; i++) {
+                double E = mx + 0.05 + 8.0 * i / 12.0;
+                for (int n = 0; n < 2; n++) {
+                    using namespace std::placeholders;
+                    std::function<double(double)> f = std::bind(n == 0 ? dsigmadEdmP : dsigmadEdmN, E, _1, mx, mv, alD,
+                                                                kap);
+                    double lo = std::max(Efmin(E, mx, mpn[n]), E - w.tmax), hi = std::min(E, E - w.tmin);
+                    double tot = DoubleExponential_adapt(f, lo, hi, 100, 0.1, 1e-3), mx_val = 0;
+                    if (tot != 0) {
+                        std::function<double(double)> flim = std::bind(lim_func_wrapper, _1, 0.0, f, lo, hi);
+                        double a = lo, b = hi, c = mnbrak(a, b, flim), xm = 0;
+                        mx_val = -1.0 * golden(a, b, c, flim, 1e-10, 1e-20, xm);
+                    }
+                    std::printf("nucleon_table %d %.17g %.17g %.17g %.17g %.17g %.17g\n", n, w.tmin, w.tmax, mx, E, tot,
+                                mx_val);
+                }
+            }
     return 0;
 }

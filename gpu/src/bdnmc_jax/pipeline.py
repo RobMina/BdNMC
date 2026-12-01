@@ -24,7 +24,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import (branching, brem, card as cardmod, decay, detector, electron, offshell, output, parents, particle_list,
+from . import (branching, brem, card as cardmod, decay, detector, electron, nucleon, offshell, output, parents, particle_list,
                rng)
 from . import PRECISION
 from .constants import MASS_ELECTRON as Me, MASS_PION_NEUTRAL, MASS_ETA, momega, mphi, mrho, pi, speed_of_light
@@ -118,13 +118,31 @@ def _detector_and_signal(card, parent_sampler):
         raise ValueError(f"parent_sampler {parent_sampler!r} not in {PARENT_SAMPLERS}")
     if card.model not in ("Dark_Photon", "Dark_Photon_DM"):
         raise NotImplementedError(f"model {card.model}")
-    if card.signal_channel != "NCE_electron":
+    if card.signal_channel not in ("NCE_electron", "NCE_nucleon"):
         raise NotImplementedError(f"signal channel {card.signal_channel}")
     det = detector.from_card(card)
+    if card.signal_channel == "NCE_nucleon":
+        if card.keymap.get("coherent") == "true":  # Parameter::Set_Bool: exactly "true"
+            raise NotImplementedError("NCE_nucleon with coherent true")
+        return det, _nucleon_signal(card)
     sc = electron.ElectronScatter(card.mass_dm, card.mass_v, card.epsilon, card.alpha_d,
                                   card.min_scatter_energy, card.max_scatter_energy,
                                   card.min_scatter_angle, card.max_scatter_angle)
     return det, sc
+
+
+_NUCLEON_CACHE = {}
+
+
+def _nucleon_signal(card):
+    """nucleon.build, cached on everything its tables depend on (they take seconds to build on the host)."""
+    key = (card.mass_dm, card.mass_v, card.epsilon, card.alpha_d, card.min_scatter_energy, card.max_scatter_energy,
+           card.min_scatter_angle, card.max_scatter_angle, card.get("dm_energy_resolution", 0.1),
+           card.get("max_dm_energy", card.beam_energy),
+           tuple((m.proton_number, m.neutron_number, m.number_density) for m in card.materials), PRECISION)
+    if key not in _NUCLEON_CACHE:
+        _NUCLEON_CACHE[key] = nucleon.build(card)
+    return _NUCLEON_CACHE[key]
 
 
 def _channel(card, ch, parent_sampler):
@@ -272,7 +290,12 @@ def _recoil(sc, key, key_phi, dm, live, u_pos, t_in, t_out, origin=None, max_rou
     e4 = rotate_z(rotate_y(e4, theta(dm)), phi(dm))
     rp = dm[:, 1:] - e4[:, 1:]
     r4 = jnp.concatenate([jnp.sqrt(sc.m_dm ** 2 + rp[:, 0] ** 2 + rp[:, 1] ** 2 + rp[:, 2] ** 2)[:, None], rp], axis=-1)
-    # Particle::Generate_Position: u in [crossing0, crossing1], then Set_Time.
+    ang_ok = ((sc.min_angle <= 0) | (theta(e4) > sc.min_angle)) & ((sc.max_angle > 2 * pi) | (theta(e4) < sc.max_angle))
+    return e4, r4, _vertex(dm, u_pos, t_in, t_out, origin), ang_ok & live, done
+
+
+def _vertex(dm, u_pos, t_in, t_out, origin=None):
+    """Particle::Generate_Position: the interaction point (x, y, z, t), u in [crossing0, crossing1], then Set_Time."""
     t = t_in + (t_out - t_in) * u_pos
     mom = momentum(dm)
     speed = mom / dm[:, 0]
@@ -282,8 +305,7 @@ def _recoil(sc, key, key_phi, dm, live, u_pos, t_in, t_out, origin=None, max_rou
     else:
         time = time + origin[:, 3]
         pos = ((time - origin[:, 3]) * speed * speed_of_light)[:, None] * dm[:, 1:] / mom[:, None] + origin[:, :3]
-    ang_ok = ((sc.min_angle <= 0) | (theta(e4) > sc.min_angle)) & ((sc.max_angle > 2 * pi) | (theta(e4) < sc.max_angle))
-    return e4, r4, jnp.concatenate([pos, time[:, None]], axis=-1), ang_ok & live, done
+    return jnp.concatenate([pos, time[:, None]], axis=-1)
 
 
 def _meson_decay(ch, key, par, n, pinfo):
@@ -340,7 +362,11 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
         # V_decay_gen::GenDM tests `det_int(dm1) > 0 || det_int(dm2) > 0`: the second DM is kept only when the
         # first misses, so a brem event never has two DM.
         hit = hit & jnp.concatenate([jnp.ones(n, bool), ~(L[:n] > 0)])
-    prob = jnp.where(hit, electron.scatter_probability(sc, dm[:, 0], L, e_density), 0.0)
+    is_nucleon = isinstance(sc, nucleon.NucleonScatter)
+    if is_nucleon:
+        prob = jnp.where(hit, nucleon.scatter_probability(sc, dm[:, 0], L), 0.0)
+    else:
+        prob = jnp.where(hit, electron.scatter_probability(sc, dm[:, 0], L, e_density), 0.0)
     idx = jnp.nonzero(hit, size=cap, fill_value=2 * n)[0]
     count = jnp.sum(hit)
     safe = jnp.minimum(idx, 2 * n - 1)
@@ -348,9 +374,19 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
     u_acc = rng.uniform(key, rng.ACCEPT, (2 * n,))[safe]
     u_pos = rng.uniform(key, rng.POSITION, (2 * n,))[safe]
     live = prob[safe] > 0
-    e4, r4, vtx, ang_ok, recoil_done = _recoil(sc, jax.random.fold_in(key, rng.RECOIL),
-                                               jax.random.fold_in(key, rng.RECOIL_PHI), cdm, live, u_pos, ct_in, ct_out,
-                                               None if dm_origin is None else origin2[safe])
+    corigin = None if dm_origin is None else origin2[safe]
+    target = None
+    if is_nucleon:
+        # the recoiling nucleon goes in the `electron` field (the target particle of the scatter), its species in
+        # `target`; probscatter returns false for an empty E_f window, which `ang_ok` carries
+        e4, r4, target, ang_ok, recoil_done = nucleon.recoil(
+            sc, jax.random.fold_in(key, rng.RECOIL), jax.random.fold_in(key, rng.TARGET),
+            jax.random.fold_in(key, rng.RECOIL_PHI), cdm, live)
+        vtx = _vertex(cdm, u_pos, ct_in, ct_out, corigin)
+    else:
+        e4, r4, vtx, ang_ok, recoil_done = _recoil(sc, jax.random.fold_in(key, rng.RECOIL),
+                                                   jax.random.fold_in(key, rng.RECOIL_PHI), cdm, live, u_pos, ct_in,
+                                                   ct_out, corigin)
     trial = safe % n
     e_finite = jnp.isfinite(e4).all(axis=-1)
     row = jnp.arange(cap) < count
@@ -371,6 +407,8 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
         out["med_mass"] = m_med[trial]  # off-shell: the V* mass sqrt(s)
     if ch.timing_cut > 0:
         out["timing"] = jnp.where(live, timing_factor(ch.timing_cut, vtx, cdm, ch.m_dm), 1.0)
+    if target is not None:
+        out["target"] = target
     return out
 
 
@@ -399,9 +437,10 @@ def blocks_batch(det, sc, ch, e_density, seed, chan_index, block_indices, n_vali
 
 
 CANDIDATE_KEYS = ("block", "trial", "slot", "prob", "u_acc", "ang_ok", "dm", "electron", "recoil_dm", "vertex",
-                  "parent", "mediator", "L", "crossing", "origin", "med_mass", "channel", "timing")
+                  "parent", "mediator", "L", "crossing", "origin", "med_mass", "channel", "timing", "target")
 # origin: particle_list channels and position offsets; med_mass: off-shell decays; channel: cards with several
-# channels, where every channel's rows carry all of these keys (_uniform); timing: cards with a timing_cut
+# channels, where every channel's rows carry all of these keys (_uniform); timing: cards with a timing_cut;
+# target: NCE_nucleon (0 proton, 1 neutron; `electron` then holds the nucleon)
 
 
 CHECK_KEYS = ("count", "parent_info", "prob_sum", "recoil_ok", "e_ok", "ldet_ok")  # per block; copied to the host every batch

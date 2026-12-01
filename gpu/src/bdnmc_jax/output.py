@@ -39,7 +39,7 @@ import time
 import numpy as np
 
 from . import card as cardmod, rng
-from .constants import MASS_ELECTRON, MASS_ETA, MASS_PION_NEUTRAL, momega, mphi, mrho
+from .constants import MASS_ELECTRON, MASS_ETA, MASS_NEUTRON, MASS_PION_NEUTRAL, MASS_PROTON, momega, mphi, mrho
 
 # Parent line per production channel as stock writes it (name, mass); None: no parent line (proton brem events
 # start with the V). Channel name in the summary file: DMGenerator::Channel_Name.
@@ -47,8 +47,15 @@ PARENT = {"pi0_decay": ("pion", MASS_PION_NEUTRAL), "eta_decay": ("eta", MASS_ET
           "omega_decay": ("omega", momega), "phi_decay": ("phi", mphi), "V_decay": None, "Brem_V": None}
 CHANNEL_NAME = {"V_decay": "Dark_Bremsstrahlung", "Brem_V": "Dark_Bremsstrahlung"}
 FORMAT = "bdnmc-jax-events/1"
+# the recoiling target particle (candidate field `electron`): NCE_electron's electron, or NCE_nucleon's nucleon by
+# the `target` field (Nucleon_Scatter names it "proton" or "neutron"); (name, mass, PDG code)
+TARGETS = {None: ("electron", MASS_ELECTRON, 11), 0: ("proton", MASS_PROTON, 2212), 1: ("neutron", MASS_NEUTRON, 2112)}
+
+
+def _target(c, r):
+    return TARGETS[int(c["target"][r]) if "target" in c else None]
 HDF5_KEYS = ("block", "trial", "slot", "prob", "L", "dm", "electron", "recoil_dm", "vertex", "mediator", "parent",
-             "crossing", "origin", "med_mass", "channel", "timing")  # per accepted DM, after event and weight;
+             "crossing", "origin", "med_mass", "channel", "timing", "target")  # per accepted DM, after event and weight;
 # channel: index into the run's channels (attribute `channels`), cards with several production channels only
 
 
@@ -174,7 +181,8 @@ def write_text(res, path, summary_path=None, run=None):
                 v = tuple(c["vertex"][r])
                 lines.append(_particle("DM", c["dm"][r], card.mass_dm, od, v, tuple(c["crossing"][r])))
                 lines.append(_particle("Recoil_DM", c["recoil_dm"][r], card.mass_dm, v, zero4))
-                lines.append(_particle("electron", c["electron"][r], MASS_ELECTRON, v, zero4))
+                name, mass, _ = _target(c, r)
+                lines.append(_particle(name, c["electron"][r], mass, v, zero4))
             lines.append(f"endevent {event[i]}\n\n")
             f.write("".join(lines))
             i = j
@@ -286,8 +294,9 @@ def write_hepevt(res, path, origin=(0.0, 0.0, 0.0), rotation=None, length_unit="
             lines = [f"{i} {2 * (b - a)}\n"]
             for r in range(a, b):
                 x = " ".join(g(v) for v in (*pos[r], t[r]))
-                lines.append(f"1 11 {links} {g(pe[r, 0])} {g(pe[r, 1])} {g(pe[r, 2])} {g(e4[r, 0])} "
-                             f"{g(MASS_ELECTRON)} {x}\n")
+                _, mass, pdg = _target(c, rows[r])
+                lines.append(f"1 {pdg} {links} {g(pe[r, 0])} {g(pe[r, 1])} {g(pe[r, 2])} {g(e4[r, 0])} "
+                             f"{g(mass)} {x}\n")
                 lines.append(f"{dm_status} {dm_pdg} {links} {g(pd[r, 0])} {g(pd[r, 1])} {g(pd[r, 2])} {g(d4[r, 0])} "
                              f"{g(card.mass_dm)} {x}\n")
             f.write("".join(lines))

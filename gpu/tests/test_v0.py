@@ -234,3 +234,39 @@ def test_sanfordwang_parameter_file(dump):
     assert sw.ppimax == 7.0 and not sw.clip and not k0.clip
     _check_sanfordwang(sw, r[:, [0, 1, 2]])
     _check_sanfordwang(k0, r[:, [0, 1, 3]])
+
+
+def test_nucleon(dump):
+    if "nucleon_table" not in dump:
+        pytest.skip("v0_dump.txt predates the NCE_nucleon entries (rebuild the harness)")
+    from bdnmc_jax import nucleon
+    from bdnmc_jax.constants import MASS_NEUTRON, MASS_PROTON
+    ff = dump["nucleon_ff"]
+    for col, f in enumerate((nucleon.F1P, nucleon.F2P, nucleon.F1N, nucleon.F2N), start=1):
+        got = np.array([f(float(q)) for q in ff[:, 0]])
+        # the BBA-03 fits are ratios of sixth-order polynomials in q^2: the conditioning is that of the polynomial
+        close(got, ff[:, col], cond=1e4)
+        np.testing.assert_allclose(np.asarray(f(jnp.asarray(ff[:, 0]))), got, rtol=1e-14, atol=0)
+    mN = (MASS_PROTON, MASS_NEUTRON)
+    e = dump["nucleon_efmin"]
+    close([nucleon.efmin(E, mx, mN[int(n)]) for n, mx, E in e[:, :3]], e[:, 3])
+    d = dump["nucleon_dsigma"]
+    ds = [(nucleon.dsigma_p if n == 0 else nucleon.dsigma_n)(E, Ef, mx, MV, ALD, KAP) for n, mx, E, Ef in d[:, :4]]
+    # (E - E_f) cancels at E_f -> E, and the F2 terms against the F1 terms: condition number E / (E - E_f) at most
+    with np.errstate(divide="ignore"):
+        cond = np.nan_to_num(d[:, 2] / np.abs(d[:, 2] - d[:, 3]), posinf=1e16) + 100
+    close(ds, d[:, 4], cond)
+    th = np.asarray(nucleon.ef_to_n_theta(jnp.asarray(d[:, 2]), jnp.asarray(d[:, 3]), jnp.asarray(d[:, 1]),
+                                          jnp.asarray(np.where(d[:, 0] == 0, MASS_PROTON, MASS_NEUTRON))))
+    fin = np.isfinite(d[:, 5]) & np.isfinite(th)
+    # the acos argument is +-1 at the window's ends (j = 0, 10 of each 11), where either code may round past it
+    ends = np.isin(np.arange(len(d)) % 11, (0, 10))
+    assert ((np.isfinite(th) == np.isfinite(d[:, 5])) | ends).all()
+    # acos is ill-conditioned near its ends (error ~ sqrt(eps) in the angle): an absolute bound
+    np.testing.assert_allclose(th[fin & ~ends], d[fin & ~ends, 5], rtol=0, atol=1e-7)
+    t = dump["nucleon_table"]
+    for n, tmin, tmax, mx, E, tot, mx_val in t:
+        got = nucleon._table_point(nucleon.dsigma_p if n == 0 else nucleon.dsigma_n, E, mx, mN[int(n)], MV, ALD, KAP,
+                                   tmin, tmax)
+        # the integrator and the minimiser take the same steps as stock, so agreement is at rounding level
+        np.testing.assert_allclose(got, (tot, mx_val), rtol=1e-9, atol=0)
