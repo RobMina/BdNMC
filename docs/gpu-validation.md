@@ -6,7 +6,8 @@ G1 A100 node) are described in [test-environments.md](test-environments.md); thr
 
 **Status (2026-12-01).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
 `DecayDM` and off-shell `DecayDM_Off_Shell`, and proton bremsstrahlung (`V_decay` with `proton_brem`); sphere,
-cylinder and cuboid detectors; `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent); one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
+cylinder and cuboid detectors; `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent), and `Pion_Inelastic` (with its
+charged and Delta_to_Gamma variants); one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
 - **pi0, `parent_sampler="stock"`** (the default) passes V0, V1 and V2 on CPU (L1) and on an A100 (G1).
 - **pi0, `parent_sampler="envelope"`** is validated on G1 under a pre-declared repeat rule, after failing V2 once
   (see [below](#the-envelope-sampler)).
@@ -42,6 +43,9 @@ cylinder and cuboid detectors; `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_ba
 - **NCE_nucleon_baryonic** (incoherent and coherent) passes V1 and V2 against stock on G2 in float64 and float32, and
   float32 against float64, at the first attempt at alpha_D 1e-3; a first freeze at 1e-6 was replaced before any
   comparison, as its production integral does not converge ([below](#nce_nucleon_baryonic), 2026-12-01).
+- **Pion_Inelastic** (Delta production; `Pion_Inelastic_Charged`, `Inelastic_Delta_to_Gamma`) passes V1 and V2 against
+  stock on G2 in float64 and float32, and float32 against float64, at the first attempt ([below](#pion_inelastic),
+  2026-12-01).
 - **Not validated yet:** the other signals and other models ([list](#not-validated-yet)).
 - **Event output** (text and HDF5) is tested for format and content ([Unit tests](#unit-tests)); it does not change
   the physics.
@@ -785,6 +789,57 @@ is unchanged (kinetic mixing). `gpu/validation/v_config_baryonic_ad1e3.json` (wr
 - **V0:** the proton, neutron and coherent (carbon) baryonic cross sections on an (E, E_f) grid at two masses (858
   values) and 156 table points built with stock's integrator and minimizer (CI).
 
+### Pion_Inelastic
+
+`signal_channel Pion_Inelastic`, `Pion_Inelastic_Charged` and `Inelastic_Delta_to_Gamma` (stock
+`src/Pion_Inelastic.cpp`): chi N -> chi Delta(1232) off protons and neutrons, then Delta -> N pi, with kinetic-mixing
+production. Stock builds, per DM energy, the integrated cross section over the Delta's lab energy window and its
+maximum (the magnetic-dipole form factor G_M from `data/delta_production_form_factor.dat`), picks the nucleon by
+sigma n, draws the Delta energy by rejection, the Delta's angle from its energy, and decays it isotropically. The
+card's `min_scatter_energy`/`max_scatter_energy` and angle limits act on the pion. `gpu/validation/v_config_pioninel.json`
+(written by `phase0/make_pion_inelastic_cards.py --freeze` after a rate probe, before the first comparison): criteria
+copied unchanged from `v_config.json`; the V2 recoil variables are the pion's.
+
+| Points | From | Signal |
+|---|---|---|
+| `mb_pi0_pioninel` (m_chi 5, 20 MeV) | the `mb` cards (Sanford-Wang, sphere) | `Pion_Inelastic`, pion T in (0.035, 0.9) GeV |
+| `he_pi0_pioninel_cuboid`, `he_brem_pioninel_cuboid` | the `he` cards (bmpt, brem; cuboid) | `Pion_Inelastic`, pion T above 0.035 GeV |
+| `mb_pi0_pioninel_charged`, `he_pi0_pioninel_charged_cuboid` | `mb_pi0_m005`, `he_pi0_cuboid_m005` | `Pion_Inelastic_Charged` |
+| `mb_pi0_deltagamma` | `mb_pi0_m005` | `Inelastic_Delta_to_Gamma` |
+
+- **Stock behaviours kept:** `Inelastic_Delta_to_Gamma` sets the photon final state and the constructor's
+  `if (final_state == 2) ... else` then overwrites it with the pi0 one, so it is the same signal as `Pion_Inelastic`
+  (the probe gave identical rates); `Er_to_theta` uses the neutron mass in two terms whatever the nucleon; the table's
+  first value, computed at E_min + dE, sits at E_min (shifted one step and stretched, as `NCE_nucleon`'s stretch);
+  the cuts act on the pion after the accept.
+- **The rejection's bar** is max(dsigma(ER_min), the interpolated maximum). With the shifted table it stays at the
+  maximum one step up while the proton's window closes at its threshold (E_min): acceptance down to ~1e-7 a hair
+  above it. At 120 GeV the window is up to ~E wide while dsigma is peaked at low Q^2 and 0 above the form factor's
+  last Q^2 (30 GeV^2): acceptance ~4e-4 per proposal. Stock's loop has no limit and runs only for accepted DM; the
+  port samples every hit, so it proposes only up to the Q^2 = 30 GeV^2 edge (dsigma is exactly 0 above it), draws 8
+  proposals per row and round, and gives rows still waiting after 10,000 rounds a second stage of 4096 proposals
+  per round, each row taking its first accepted proposal: the same law as stock's (a unit test compares the sampled
+  ER with stock's law at 60 GeV). Found by the rate probe, before the freeze (`gpu/validation/diagnose_pion_recoil.py`).
+- **Table accuracy:** stock's double-exponential rule at precision 1e-4 is within 5e-6 to 1.8e-4 of an adaptive
+  integration split at G_M's interpolation nodes (`gpu/validation/pion_table_accuracy.py`); the port reproduces it.
+- **Port runs:** 2e9 trials per `mb` point, 8e7 per `he` point (`V_SET=pioninel`), on G2. **References:** 5e5 events
+  per point in 4 or 16 parts and 8 weighted replicas, on C1 (132 runs).
+
+| Configuration | Env | Commit | V1: max \|pull\| / mean pull / chi2 p | V2: KS p / min p / max tail pull | Result |
+|---|---|---|---|---|---|
+| float64 | G2 | `2911b71` | 1.88 / -0.04 / 0.19 | 0.22 / 0.001 / 2.14 | **pass** |
+| float32 | G2 | `2911b71` | 1.87 / -0.24 / 0.34 | 0.92 / 0.0045 / 2.19 | **pass** |
+| float32 against float64 | G2 | `2911b71` | 1.94 / +0.03 / 0.14 | 0.12 / 0.0037 / 2.55 | **pass** |
+
+- **At the first attempt,** both precisions.
+- **Per point:** port / stock weighted - 1 within -0.26 % and +0.17 % (float64), -0.14 % and +0.23 % (float32).
+- **V2:** float64 6 of 98 p-values below 0.05 (4.9 expected) and 3 below 0.01 (1.0 expected; 3 or more has a chance of
+  about 8 %), on three points and three variables (`theta_e` in the lowest `E_e` quantile at `he_pi0`, `theta_e` in
+  the highest at `he_brem`, `E_e` at `mb_pi0_charged`); float32 6 and 2; float32 against float64 7 and 1.
+- **Secondary:** within its tolerance at every point (stock unweighted within 0.85 % of the port's weighted `se`).
+- **V0:** the Delta's energy limits and angle, G_M, dsigma/dER on proton and neutron at both branchings (1144
+  values), the threshold E_min, and the interpolated tables against stock's `Linear_Interpolation` (CI).
+
 ### V1 and V2 on a V100
 
 The five V sets rerun unchanged (same points, trials and seeds, frozen configs; commit `51d982f`, float64, stock
@@ -955,6 +1010,12 @@ request, environment C1 in [test-environments.md](test-environments.md)):
   baryonic: host and device cross sections and their T forms agree, g_u - g_d = -kappa sqrt(4 pi alpha), the
   proton's F1 at q^2 = 0 is 2 g_u + g_d, the coherent cross section does not depend on kappa, and incoherent and
   coherent runs conserve momentum and differ from `NCE_nucleon` on the same card.
+- **Pion_Inelastic** (`test_pion_inelastic.py`): host and device kinematics, cross section and G_M agree; stock's
+  neutron mass in the Delta angle; the grid from E_min + dE; a table point against a dense integral; the variants
+  (Delta_to_Gamma equals Pion_Inelastic, the charged branching 1); events conserve four-momentum through the Delta
+  and its decay, keep the pion cuts and split proton/neutron and pion charge as stock; the text reads back through
+  the stock-event parser and HEPEVT writes nucleon and pion; rows just above threshold finish; the sampled Delta
+  energy follows stock's law (KS); a float32 run keeps four-momentum and the pion spectrum.
 - **Card options** (`test_card_options.py`): offsets read with stoi and added up, a zero offset changes nothing,
   an offset equals the detector moved back by it (pi0 and brem), the vector mesons' offset reaches the meson only, a
   list's positions plus the offset; `max_meson_momentum` caps BMPT, is refused above its kinematic limit and is
@@ -973,6 +1034,6 @@ copied into that job's code tree.
 - the envelope sampler with off-shell decays or with `particle_list` (not run), and the brem envelope in float32;
 - off-shell eta decay in V1/V2 (only pi0 has reference points);
 - V2 of the parent histograms for `particle_list` (see [above](#particle_list));
-- signal channels other than `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent), and
-  models other than
+- signal channels other than `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent) and
+  `Pion_Inelastic` (and its variants), and models other than
   `Dark_Photon`.
