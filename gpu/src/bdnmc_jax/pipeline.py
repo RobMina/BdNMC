@@ -122,8 +122,6 @@ def _detector_and_signal(card, parent_sampler):
         raise NotImplementedError(f"signal channel {card.signal_channel}")
     det = detector.from_card(card)
     if card.signal_channel == "NCE_nucleon":
-        if card.keymap.get("coherent") == "true":  # Parameter::Set_Bool: exactly "true"
-            raise NotImplementedError("NCE_nucleon with coherent true")
         return det, _nucleon_signal(card)
     sc = electron.ElectronScatter(card.mass_dm, card.mass_v, card.epsilon, card.alpha_d,
                                   card.min_scatter_energy, card.max_scatter_energy,
@@ -139,7 +137,8 @@ def _nucleon_signal(card):
     key = (card.mass_dm, card.mass_v, card.epsilon, card.alpha_d, card.min_scatter_energy, card.max_scatter_energy,
            card.min_scatter_angle, card.max_scatter_angle, card.get("dm_energy_resolution", 0.1),
            card.get("max_dm_energy", card.beam_energy),
-           tuple((m.proton_number, m.neutron_number, m.number_density) for m in card.materials), PRECISION)
+           tuple((m.proton_number, m.neutron_number, m.number_density, m.mass) for m in card.materials),
+           card.keymap.get("coherent") == "true", PRECISION)
     if key not in _NUCLEON_CACHE:
         _NUCLEON_CACHE[key] = nucleon.build(card)
     return _NUCLEON_CACHE[key]
@@ -377,8 +376,8 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
     corigin = None if dm_origin is None else origin2[safe]
     target = None
     if is_nucleon:
-        # the recoiling nucleon goes in the `electron` field (the target particle of the scatter), its species in
-        # `target`; probscatter returns false for an empty E_f window, which `ang_ok` carries
+        # the recoiling nucleon or nucleus goes in the `electron` field (the target particle of the scatter), its
+        # index in `target`; probscatter returns false for an empty E_f window, which `ang_ok` carries
         e4, r4, target, ang_ok, recoil_done = nucleon.recoil(
             sc, jax.random.fold_in(key, rng.RECOIL), jax.random.fold_in(key, rng.TARGET),
             jax.random.fold_in(key, rng.RECOIL_PHI), cdm, live)
@@ -440,7 +439,7 @@ CANDIDATE_KEYS = ("block", "trial", "slot", "prob", "u_acc", "ang_ok", "dm", "el
                   "parent", "mediator", "L", "crossing", "origin", "med_mass", "channel", "timing", "target")
 # origin: particle_list channels and position offsets; med_mass: off-shell decays; channel: cards with several
 # channels, where every channel's rows carry all of these keys (_uniform); timing: cards with a timing_cut;
-# target: NCE_nucleon (0 proton, 1 neutron; `electron` then holds the nucleon)
+# target: NCE_nucleon (0 proton, 1 neutron; coherent, the material's index; `electron` then holds that target)
 
 
 CHECK_KEYS = ("count", "parent_info", "prob_sum", "recoil_ok", "e_ok", "ldet_ok")  # per block; copied to the host every batch

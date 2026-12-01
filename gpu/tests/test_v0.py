@@ -270,3 +270,25 @@ def test_nucleon(dump):
                                    tmin, tmax)
         # the integrator and the minimiser take the same steps as stock, so agreement is at rounding level
         np.testing.assert_allclose(got, (tot, mx_val), rtol=1e-9, atol=0)
+
+
+def test_coherent_nucleon(dump):
+    if "coherent_table" not in dump:
+        pytest.skip("v0_dump.txt predates the coherent NCE_nucleon entries (rebuild the harness)")
+    from bdnmc_jax import nucleon
+    ff = dump["coherent_ff"]
+    got = [nucleon.coherent_form_factor(float(q), float(A)) for A, q in ff[:, :2]]
+    # 3 j1(x) / x cancels sin(x) / x against cos(x) at small x: condition number ~ 1 / x^2
+    x = ff[:, 1] * np.array([nucleon.radius(float(A)) for A in ff[:, 0]])
+    with np.errstate(divide="ignore"):
+        cond = np.nan_to_num(10.0 / x ** 2, posinf=1.0) + 10
+    close(got, ff[:, 2], cond)
+    d = dump["coherent_dsigma"]
+    ds = [nucleon.dsigma_coherent(E, Ef, mx, MV, ALD, KAP, A, Z) for A, Z, mx, E, Ef in d[:, :5]]
+    with np.errstate(divide="ignore"):
+        cond = np.nan_to_num(d[:, 3] / np.abs(d[:, 3] - d[:, 4]), posinf=1e16) + 100
+    close(ds, d[:, 5], cond)
+    t, tmax_ = dump["coherent_table"], dump["coherent_table_max"][:, 0]
+    for (A, Z, mass, tmin, tmax, mx, E, tot), mval in zip(t, tmax_):
+        got = nucleon._table_point(nucleon._coherent_dsig(A, Z), E, mx, mass, MV, ALD, KAP, tmin, tmax)
+        np.testing.assert_allclose(got, (tot, mval), rtol=1e-9, atol=0)

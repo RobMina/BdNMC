@@ -54,13 +54,17 @@ def test_grid_by_addition_and_stretched_interpolation():
     for _ in range(88):
         x += 0.1
     assert grid[-1] == x  # repeated addition, as stock's loop
-    ns = nucleon.NucleonScatter(M, MV, KAP, ALD, 0.0, 1e9, 0.006, 8.9, (8.9 - 0.006) / 88,
-                                jnp.asarray(np.r_[np.arange(89.0), 0.0]), None, None, None, 1.0, 1.0)
+    table = jnp.asarray(np.r_[np.arange(89.0), 0.0][None, :])
+    one = jnp.ones(1)
+    ns = nucleon.NucleonScatter(M, MV, KAP, ALD, 0.0, 1e9, 0.006, 8.9, (8.9 - 0.006) / 88, table, table, one, one,
+                                one, one)
     # node k of the table sits at xmin + k (xmax - xmin) / 88, not at the grid point it was computed at
     k = np.array([0, 10, 88])
     at = 0.006 + k * (8.9 - 0.006) / 88
-    np.testing.assert_allclose(np.asarray(nucleon.interpolate(ns, ns.sig_p, jnp.asarray(at))), k, rtol=1e-12)
-    assert np.asarray(nucleon.interpolate(ns, ns.sig_p, jnp.asarray([0.005, 8.9001]))).tolist() == [0.0, 0.0]
+    np.testing.assert_allclose(np.asarray(nucleon.interpolate(ns, ns.sig[0], jnp.asarray(at))), k, rtol=1e-12)
+    assert np.asarray(nucleon.interpolate(ns, ns.sig[0], jnp.asarray([0.005, 8.9001]))).tolist() == [0.0, 0.0]
+    rows = jnp.zeros(3, jnp.int32)  # the per-row form used by the recoil
+    np.testing.assert_allclose(np.asarray(nucleon.interpolate(ns, ns.sig, jnp.asarray(at), rows)), k, rtol=1e-12)
     with pytest.raises(ValueError, match="fewer than two"):
         nucleon.tables(M, MV, ALD, KAP, 0.0, 1e9, 0.006, 0.05, 0.1)
 
@@ -80,7 +84,7 @@ def test_nucleon_events(tmp_path):
     path = _card(tmp_path, REF / "he_pi0_cuboid_m005.dat", signal_channel="NCE_nucleon", max_dm_energy=30,
                  min_scatter_energy=0.05, max_scatter_energy=2.0)
     det, ns, _ = pipeline.setup(parse_card(path))
-    assert isinstance(ns, nucleon.NucleonScatter) and ns.x_max == 30
+    assert isinstance(ns, nucleon.NucleonScatter) and ns.x_max == 30 and not ns.coherent
     res = pipeline.run(path, 16 * rng.BLOCK, seed=2, batch=4)
     c = res["candidates"]
     ok = c["ang_ok"]
@@ -118,7 +122,44 @@ def test_empty_window_drops_the_dm(tmp_path):
     assert ns.t_min == 1.5
 
 
-def test_coherent_is_refused(tmp_path):
-    path = _card(tmp_path, REF / "he_pi0_cuboid_m005.dat", signal_channel="NCE_nucleon", coherent="true")
-    with pytest.raises(NotImplementedError, match="coherent"):
-        pipeline.setup(parse_card(path))
+def test_coherent_form_factor_and_cross_section():
+    A = np.array([1.0, 12.0, 40.0])
+    q = np.array([0.0, 0.05, 0.2])
+    host = np.array([[nucleon.coherent_form_factor(float(x), float(a)) for x in q] for a in A])
+    assert (host[:, 0] == 1).all() and (np.diff(host, axis=1) < 0).all()  # 1 at q = 0, falling
+    dev = np.asarray(nucleon.coherent_form_factor(jnp.asarray(np.tile(q, 3)), jnp.asarray(np.repeat(A, 3))))
+    np.testing.assert_allclose(dev.reshape(3, 3), host, rtol=1e-13)
+    # at small momentum transfer the nucleus scatters as Z^2 point charges (coherent enhancement)
+    E, Edm = 1.0, 1.0 - 1e-6
+    mass = 6 * MASS_NEUTRON + 6 * MASS_PROTON
+    pt = nucleon.dsigma_atom(E, Edm, M, MV, ALD, KAP, mass)
+    assert nucleon.dsigma_coherent(E, Edm, M, MV, ALD, KAP, 12.0, 6.0) == pytest.approx(36 * pt, rel=3e-3)
+
+
+def test_coherent_events(tmp_path):
+    path = _card(tmp_path, REF / "he_pi0_cuboid_m005.dat", signal_channel="NCE_nucleon", coherent="true",
+                 max_dm_energy=30, min_scatter_energy=0.0001, max_scatter_energy=0.05)
+    card = parse_card(path)
+    ns = pipeline.setup(card)[1]
+    assert ns.coherent and ns.sig.shape[0] == len(card.materials) == 2
+    np.testing.assert_allclose(np.asarray(ns.mass), [m.mass for m in card.materials])  # the card's masses
+    np.testing.assert_allclose(np.asarray(ns.A), [12, 1]) and np.testing.assert_allclose(np.asarray(ns.Z), [6, 1])
+    res = pipeline.run(path, 16 * rng.BLOCK, seed=4, batch=4)
+    c = res["candidates"]
+    ok = c["ang_ok"]
+    assert ok.sum() > 20
+    n4, dm, r4, tg = c["electron"][ok], c["dm"][ok], c["recoil_dm"][ok], c["target"][ok]
+    m = np.asarray(ns.mass)[tg]
+    np.testing.assert_allclose(n4[:, 0] ** 2 - (n4[:, 1:] ** 2).sum(1), m * m, rtol=1e-9)
+    np.testing.assert_allclose(n4[:, 1:] + r4[:, 1:], dm[:, 1:], atol=1e-9)
+    T = n4[:, 0] - m
+    assert (T >= 0.0001 * (1 - 1e-6)).all() and (T <= 0.05 * (1 + 1e-6)).all()
+    # the material split follows sigma_i n_i, here carbon's Z^2 against hydrogen's 1
+    parts = [np.asarray(x) for x in nucleon.xdm(ns, jnp.asarray(dm[:, 0]))]
+    frac = (parts[0] / (parts[0] + parts[1])).mean()
+    assert abs((tg == 0).mean() - frac) < 4 * np.sqrt(frac * (1 - frac) / len(tg)) + 1e-9
+    text = tmp_path / "ev.dat"
+    output.write_text(res, text)
+    names = {ln.split()[0] for ln in text.read_text().splitlines() if ln and ln[0].isalpha()}
+    assert "Carbon" in names and "proton" not in names
+    assert output._targets(res)[0] == ("Carbon", card.materials[0].mass, 1000060120)

@@ -206,5 +206,40 @@ int main() {
                                 mx_val);
                 }
             }
+    // coherent NCE_nucleon: CoherentFormFactor on a q grid for A = 1, 12, 16, 40; dsigmadEdmP_coherent for carbon
+    // and hydrogen on an (E, E_f) grid; and table points as generate_coherent_cross_sections builds them, the window
+    // from the card's material mass (Carbon 11.2593, Hydrogen 0.945778 in the validation cards)
+    for (double A : {1.0, 12.0, 16.0, 40.0})
+        for (int i = 0; i <= 60; i++) {
+            double q = 0.5 * i / 60.0;
+            std::printf("coherent_ff %.17g %.17g %.17g\n", A, q, CoherentFormFactor(q, A));
+        }
+    struct Nucleus { double A, Z, mass; };
+    for (Nucleus nu : {Nucleus{12.0, 6.0, 11.2593}, Nucleus{1.0, 1.0, 0.945778}})
+        for (double mx : {0.005, 0.02})
+            for (int i = 0; i <= 12; i++) {
+                double E = mx + 0.05 + 8.0 * i / 12.0;
+                double lo0 = Efmin(E, mx, nu.mass);
+                for (int j = 0; j <= 10; j++) {
+                    double Ef = lo0 + (E - lo0) * j / 10.0;
+                    std::printf("coherent_dsigma %.17g %.17g %.17g %.17g %.17g %.17g\n", nu.A, nu.Z, mx, E, Ef,
+                                dsigmadEdmP_coherent(E, Ef, mx, mv, alD, kap, nu.A, nu.Z));
+                }
+                for (TWindow w : {TWindow{0.0, 1e9}, TWindow{0.0001, 0.05}}) {
+                    using namespace std::placeholders;
+                    std::function<double(double)> f = std::bind(dsigmadEdmP_coherent, E, _1, mx, mv, alD, kap, nu.A,
+                                                                nu.Z);
+                    double lo = std::max(Efmin(E, mx, nu.mass), E - w.tmax), hi = std::min(E, E - w.tmin);
+                    double tot = DoubleExponential_adapt(f, lo, hi, 100, 0.1, 1e-3), mval = 0;
+                    if (tot != 0) {
+                        std::function<double(double)> flim = std::bind(lim_func_wrapper, _1, 0.0, f, lo, hi);
+                        double a = lo, b = hi, c = mnbrak(a, b, flim), xm = 0;
+                        mval = -1.0 * golden(a, b, c, flim, 1e-10, 1e-20, xm);
+                    }
+                    std::printf("coherent_table %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", nu.A, nu.Z,
+                                nu.mass, w.tmin, w.tmax, mx, E, tot);
+                    std::printf("coherent_table_max %.17g\n", mval);
+                }
+            }
     return 0;
 }

@@ -47,13 +47,30 @@ PARENT = {"pi0_decay": ("pion", MASS_PION_NEUTRAL), "eta_decay": ("eta", MASS_ET
           "omega_decay": ("omega", momega), "phi_decay": ("phi", mphi), "V_decay": None, "Brem_V": None}
 CHANNEL_NAME = {"V_decay": "Dark_Bremsstrahlung", "Brem_V": "Dark_Bremsstrahlung"}
 FORMAT = "bdnmc-jax-events/1"
-# the recoiling target particle (candidate field `electron`): NCE_electron's electron, or NCE_nucleon's nucleon by
-# the `target` field (Nucleon_Scatter names it "proton" or "neutron"); (name, mass, PDG code)
-TARGETS = {None: ("electron", MASS_ELECTRON, 11), 0: ("proton", MASS_PROTON, 2212), 1: ("neutron", MASS_NEUTRON, 2112)}
+# the recoiling target particle (candidate field `electron`): NCE_electron's electron, or NCE_nucleon's nucleon or
+# nucleus by the `target` field: (name, mass, PDG code). Nucleon_Scatter names a nucleon "proton" or "neutron" and,
+# coherent, a nucleus by its material with the card's material mass.
+ELECTRON = ("electron", MASS_ELECTRON, 11)
+NUCLEONS = (("proton", MASS_PROTON, 2212), ("neutron", MASS_NEUTRON, 2112))
 
 
-def _target(c, r):
-    return TARGETS[int(c["target"][r]) if "target" in c else None]
+def _nucleus_pdg(Z, A):
+    if A == 1:
+        return 2212 if Z == 1 else 2112
+    return 1000000000 + 10000 * int(round(Z)) + 10 * int(round(A))
+
+
+def _targets(res):
+    """The run's target table, indexed by the `target` field."""
+    card = cardmod.parse_card(res["card"])
+    if card.keymap.get("coherent") != "true":
+        return NUCLEONS
+    return tuple((m.name, m.mass, _nucleus_pdg(m.proton_number, m.proton_number + m.neutron_number))
+                 for m in card.materials)
+
+
+def _target(c, r, table):
+    return table[int(c["target"][r])] if "target" in c else ELECTRON
 HDF5_KEYS = ("block", "trial", "slot", "prob", "L", "dm", "electron", "recoil_dm", "vertex", "mediator", "parent",
              "crossing", "origin", "med_mass", "channel", "timing", "target")  # per accepted DM, after event and weight;
 # channel: index into the run's channels (attribute `channels`), cards with several production channels only
@@ -155,6 +172,7 @@ def write_text(res, path, summary_path=None, run=None):
     parents = [PARENT[ch["production_channel"]] for ch in chans]
     c = res["candidates"]
     rows, event = accepted_events(res)
+    targets = _targets(res) if "target" in c else None
     zero4 = (0.0, 0.0, 0.0, 0.0)
     n_events = int(event[-1]) if len(event) else 0
     with open(path, "w") as f:
@@ -181,7 +199,7 @@ def write_text(res, path, summary_path=None, run=None):
                 v = tuple(c["vertex"][r])
                 lines.append(_particle("DM", c["dm"][r], card.mass_dm, od, v, tuple(c["crossing"][r])))
                 lines.append(_particle("Recoil_DM", c["recoil_dm"][r], card.mass_dm, v, zero4))
-                name, mass, _ = _target(c, r)
+                name, mass, _ = _target(c, r, targets)
                 lines.append(_particle(name, c["electron"][r], mass, v, zero4))
             lines.append(f"endevent {event[i]}\n\n")
             f.write("".join(lines))
@@ -262,7 +280,7 @@ def write_hepevt(res, path, origin=(0.0, 0.0, 0.0), rotation=None, length_unit="
     TextFileGen, edep-sim's HEPEVT kinematics): per event a line `<event index> <number of particles>`, then one line
     per particle `status pdg mother1 mother2 daughter1 daughter2 px py pz E m x y z t`, momenta and masses in GeV.
     Each accepted DM contributes its recoil electron (status 1, PDG 11: tracked; for NCE_nucleon its proton 2212 or
-    neutron 2112) and its recoil DM (status
+    neutron 2112, or, coherent, the nucleus 100ZZZAAA0) and its recoil DM (status
     `dm_status`, PDG `dm_pdg`; 2 and 18 by default, so a simulation does not track it), both at the interaction point;
     `links` fills the mother1 mother2 daughter1 daughter2 fields (no links; a reader may want e.g. "0 -1 -1 -1").
     An event holds every interaction of one BdNMC event (each particle line carries its own vertex); with
@@ -278,6 +296,7 @@ def write_hepevt(res, path, origin=(0.0, 0.0, 0.0), rotation=None, length_unit="
     card = cardmod.parse_card(res["card"])
     c = res["candidates"]
     rows, event = accepted_events(res)
+    targets = _targets(res) if "target" in c else None
     rot = np.eye(3) if rotation is None else np.asarray(rotation, dtype=float)
     vtx = np.asarray(c["vertex"], dtype=float)[rows]
     pos = (vtx[:, :3] - np.asarray(origin, dtype=float)) @ rot.T * LENGTH_UNITS[length_unit]
@@ -295,7 +314,7 @@ def write_hepevt(res, path, origin=(0.0, 0.0, 0.0), rotation=None, length_unit="
             lines = [f"{i} {2 * (b - a)}\n"]
             for r in range(a, b):
                 x = " ".join(g(v) for v in (*pos[r], t[r]))
-                _, mass, pdg = _target(c, rows[r])
+                _, mass, pdg = _target(c, rows[r], targets)
                 lines.append(f"1 {pdg} {links} {g(pe[r, 0])} {g(pe[r, 1])} {g(pe[r, 2])} {g(e4[r, 0])} "
                              f"{g(mass)} {x}\n")
                 lines.append(f"{dm_status} {dm_pdg} {links} {g(pd[r, 0])} {g(pd[r, 1])} {g(pd[r, 2])} {g(d4[r, 0])} "

@@ -153,6 +153,44 @@ def ef_to_n_theta(En, Ef, mdm, m):
     return jnp.arccos(x)
 
 
+# --- coherent scattering on a nucleus (DMNscattering.cpp dsigmadEdmP_coherent) ----------------------------------
+
+R_A, R_S, SUPPRESSION = 0.52, 0.9, 0.9
+
+
+def _xp(x):
+    return math if isinstance(x, (float, int)) else jnp
+
+
+def radius(A):
+    """RadiusFunction: the nucleus's effective charge radius (GeV^-1) for A nucleons."""
+    m = _xp(A)
+    return m.sqrt((1.23 * A ** (1.0 / 3.0) - 0.6) ** 2 + 7.0 / 3.0 * (pi * R_A) ** 2 - 5 * R_S ** 2) / 0.197
+
+
+def coherent_form_factor(q, A):
+    """CoherentFormFactor: 3 j1(q R) / (q R) x exp(-(0.9 q / 0.197)^2 / 2), 1 at q = 0."""
+    m = _xp(q)
+    x = q * radius(A)
+    xs = _sel(q == 0, 1.0, x)  # no 0/0 in the branch q == 0 drops
+    j1 = (m.sin(xs) / xs - m.cos(xs)) / xs
+    return _sel(q == 0, 1.0, 3.0 / xs * j1 * m.exp(-(SUPPRESSION * q / 0.197) ** 2 / 2))
+
+
+def dsigma_atom(E, Edm, mdm, mV, alphaprime, kappa, mass):
+    """dsigmadEdmAtom: a point nucleus of `mass`."""
+    return (alphaprime * alphaEM * kappa ** 2 * pi * (4 * E * mass - 2 * (E - Edm) * mass) ** 2
+            / (2 * mass * (mV ** 2 + 2 * mass * (E - Edm)) ** 2 * (E * E - mdm ** 2)))
+
+
+def dsigma_coherent(E, Edm, mdm, mV, alphaprime, kappa, A, Z):
+    """dsigmadEdmP_coherent: Z^2 F(q)^2 x the point-nucleus cross section, with the nucleus mass (A - Z) m_n + Z m_p
+    (not the card's material mass, which stock uses for the kinematics)."""
+    mass = (A - Z) * MN + Z * MP
+    return Z ** 2 * coherent_form_factor(_xp(E).sqrt(2 * mass * (E - Edm)), A) ** 2 * dsigma_atom(
+        E, Edm, mdm, mV, alphaprime, kappa, mass)
+
+
 # --- the setup-time tables (Nucleon_Scatter::generate_cross_sections, cross_gen_handler) ------------------------
 
 GOLD, GLIMIT, TINY = 1.618034, 100, 1e-20
@@ -235,7 +273,8 @@ def scat_min(E, mdm, mN, t_max):
 
 
 def _table_point(dsig, E, mdm, mN, mV, alD, kap, t_min, t_max):
-    """cross_gen_handler at one grid energy: (integrated cross section, maximum of dsigma/dE_f)."""
+    """cross_gen_handler at one grid energy: (integrated cross section, maximum of dsigma/dE_f). `dsig(E, E_f, mdm,
+    mV, alD, kap)`; mN is the target mass of the kinematic window (the nucleon, or the card's material mass)."""
     def f(x):
         return dsig(E, x, mdm, mV, alD, kap)
     lo, hi = scat_min(E, mdm, mN, t_max), scat_max(E, t_min)
@@ -258,104 +297,161 @@ def energy_grid(e_min, e_max, e_res):
     return out
 
 
-def tables(mdm, mV, alD, kap, t_min, t_max, e_min, e_max, e_res):
-    """generate_cross_sections: (grid, sigma_p, sigma_n, max_p, max_n) as float64 arrays."""
+def _coherent_dsig(A, Z):
+    return lambda E, x, mdm, mV, alD, kap: dsigma_coherent(E, x, mdm, mV, alD, kap, A, Z)
+
+
+def tables(mdm, mV, alD, kap, t_min, t_max, e_min, e_max, e_res, targets=None):
+    """generate_cross_sections (targets None: proton then neutron) or generate_coherent_cross_sections (targets: a
+    list of (mass, A, Z), one per material): (grid, sigma (K, n), maxima (K, n)) as float64 arrays."""
     grid = energy_grid(e_min, e_max, e_res)
     if len(grid) < 2:
         raise ValueError(f"NCE_nucleon: fewer than two DM energies in [{e_min:g}, {e_max:g}] at resolution "
                          f"{e_res:g} (stock's interpolation divides by zero)")
-    sp, sn, mp_, mn_ = [], [], [], []
-    for E in grid:
-        a, b = _table_point(dsigma_p, E, mdm, MP, mV, alD, kap, t_min, t_max)
-        c, d = _table_point(dsigma_n, E, mdm, MN, mV, alD, kap, t_min, t_max)
-        sp.append(a), mp_.append(b), sn.append(c), mn_.append(d)
-    return tuple(np.array(v, dtype=np.float64) for v in (grid, sp, sn, mp_, mn_))
+    if targets is None:
+        specs = [(dsigma_p, MP), (dsigma_n, MN)]
+    else:
+        specs = [(_coherent_dsig(A, Z), mass) for mass, A, Z in targets]
+    sig = np.zeros((len(specs), len(grid)))
+    mx = np.zeros((len(specs), len(grid)))
+    for j, E in enumerate(grid):  # stock: energy outer, proton then neutron (or each material in turn)
+        for i, (dsig, mN) in enumerate(specs):
+            sig[i, j], mx[i, j] = _table_point(dsig, E, mdm, mN, mV, alD, kap, t_min, t_max)
+    return np.array(grid), sig, mx
 
 
 @dataclass(frozen=True)
 class NucleonScatter:
+    """K targets: incoherent, proton (0) and neutron (1) with the detector's proton and neutron number densities;
+    coherent, the card's materials in order, each with its number density, its card mass (kinematics) and A, Z
+    (cross section)."""
     m_dm: float
     m_v: float
     kappa: float
     alpha_d: float
-    t_min: float  # the nucleon's kinetic-energy window (the card's min/max_scatter_energy)
+    t_min: float  # the target's kinetic-energy window (the card's min/max_scatter_energy)
     t_max: float
     x_min: float  # Linear_Interpolation: xmin, xmax and its spacing (xmax - xmin) / (n - 1)
     x_max: float
     x_res: float
-    sig_p: object  # (n + 1,) tables, padded with stock's trailing 0
-    sig_n: object
-    max_p: object
-    max_n: object
-    n_p: float  # detector proton and neutron number densities (per cm^3)
-    n_n: float
+    sig: object  # (K, n + 1) integrated cross sections, padded with stock's trailing 0
+    mx: object  # (K, n + 1) maxima of dsigma/dE_f
+    dens: object  # (K,) number densities (per cm^3)
+    mass: object  # (K,) target masses
+    A: object  # (K,) coherent only
+    Z: object
     min_angle: float = 0.0
     max_angle: float = 2.1 * pi
+    coherent: bool = False
 
 
-jax.tree_util.register_dataclass(NucleonScatter, data_fields=[f.name for f in fields(NucleonScatter)], meta_fields=[])
+jax.tree_util.register_dataclass(NucleonScatter, data_fields=[f.name for f in fields(NucleonScatter)
+                                                              if f.name != "coherent"], meta_fields=["coherent"])
 
 
 def build(card, dtype=None):
-    """The NCE_nucleon signal (Kinetic_Mixing::Prepare_Signal_Channel; incoherent, `Kinetic_V` cross sections)."""
+    """The NCE_nucleon signal (Kinetic_Mixing::Prepare_Signal_Channel, `Kinetic_V` cross sections), incoherent or,
+    with `coherent true`, coherent on each material."""
     e_res = card.get("dm_energy_resolution", 0.1)
     e_max = card.get("max_dm_energy", card.beam_energy)
     e_min = max(card.mass_dm + e_res / 100.0, card.mass_dm)
     t_min, t_max = card.min_scatter_energy, card.max_scatter_energy
-    grid, sp, sn, mxp, mxn = tables(card.mass_dm, card.mass_v, card.alpha_d, card.epsilon, t_min, t_max, e_min, e_max,
-                                    e_res)
-    pad = lambda v: jnp.asarray(np.append(v, 0.0), dtype=dtype)  # noqa: E731
-    n_p = sum(m.proton_number * m.number_density for m in card.materials)
-    n_n = sum(m.neutron_number * m.number_density for m in card.materials)
+    coherent = card.keymap.get("coherent") == "true"  # Parameter::Set_Bool: exactly "true"
+    if coherent:
+        if not card.materials:
+            raise ValueError("coherent NCE_nucleon needs at least one material")
+        targets = [(m.mass, m.proton_number + m.neutron_number, m.proton_number) for m in card.materials]
+        dens = [m.number_density for m in card.materials]
+    else:
+        targets = None
+        dens = [sum(m.proton_number * m.number_density for m in card.materials),
+                sum(m.neutron_number * m.number_density for m in card.materials)]
+    grid, sig, mx = tables(card.mass_dm, card.mass_v, card.alpha_d, card.epsilon, t_min, t_max, e_min, e_max, e_res,
+                           targets)
+    pad = lambda v: jnp.asarray(np.concatenate([v, np.zeros((len(v), 1))], axis=1), dtype=dtype)  # noqa: E731
+    masses = [MP, MN] if targets is None else [t[0] for t in targets]
+    A = [1.0, 1.0] if targets is None else [float(t[1]) for t in targets]
+    Z = [1.0, 0.0] if targets is None else [float(t[2]) for t in targets]
+    arr = lambda v: jnp.asarray(np.array(v, dtype=np.float64), dtype=dtype)  # noqa: E731
     return NucleonScatter(card.mass_dm, card.mass_v, card.epsilon, card.alpha_d, t_min, t_max, e_min, e_max,
-                          (e_max - e_min) / (len(grid) - 1), pad(sp), pad(sn), pad(mxp), pad(mxn), n_p, n_n,
-                          card.min_scatter_angle, card.max_scatter_angle)
+                          (e_max - e_min) / (len(grid) - 1), pad(sig), pad(mx), arr(dens), arr(masses), arr(A), arr(Z),
+                          card.min_scatter_angle, card.max_scatter_angle, coherent)
 
 
-def interpolate(ns, table, x):
-    """Linear_Interpolation::Interpolate, elementwise."""
+def interpolate(ns, table, x, row=None):
+    """Linear_Interpolation::Interpolate, elementwise; `table` (n + 1,), or (K, n + 1) with `row` each x's table."""
     index = (x - ns.x_min) / ns.x_res
-    n = table.shape[0] - 1  # the table without its trailing 0
+    n = table.shape[-1] - 1  # the table without its trailing 0
     lo = jnp.clip(jnp.floor(index).astype(jnp.int32), 0, n - 1)
     lo_f = jnp.floor(index)
-    val = (lo_f + 1 - index) * table[lo] + (index - lo_f) * table[lo + 1]
+    y0, y1 = (table[lo], table[lo + 1]) if row is None else (table[row, lo], table[row, lo + 1])
+    val = (lo_f + 1 - index) * y0 + (index - lo_f) * y1
     return jnp.where((x < ns.x_min) | (x > ns.x_max), 0.0, val)
 
 
 def xdm(ns, E):
-    """(sigma_p n_p, sigma_n n_n) at DM energy E."""
-    return interpolate(ns, ns.sig_p, E) * ns.n_p, interpolate(ns, ns.sig_n, E) * ns.n_n
+    """[sigma_i(E) n_i for each target i]: incoherent (proton, neutron), coherent each material."""
+    return [interpolate(ns, ns.sig[i], E) * ns.dens[i] for i in range(ns.sig.shape[0])]
 
 
 def scatter_probability(ns, E, L):
-    """Nucleon_Scatter::probscatter's prob: L (m) x 100 x 3.89e-28 x (sigma_p n_p + sigma_n n_n)."""
-    xp, xn = xdm(ns, E)
-    return convmcm * L * convGeV2cm2 * (xp + xn)
+    """Nucleon_Scatter::probscatter's prob: L (m) x 100 x 3.89e-28 x XDM, XDM summed over the targets in stock's
+    order (sigma_p n_p + sigma_n n_n, or the materials in turn)."""
+    parts = xdm(ns, E)
+    total = parts[0]
+    for x in parts[1:]:
+        total = total + x
+    return convmcm * L * convGeV2cm2 * total
+
+
+def choose_target(ns, E, u):
+    """The scattering target: incoherent, proton when sigma_p n_p / (sigma_p n_p + sigma_n n_n) >= u; coherent, the
+    first material i with u < XDM_i / XDM after subtracting the earlier ones' shares (stock's loop; if rounding lets
+    u pass every material stock reads past its vector, the port takes the last)."""
+    parts = xdm(ns, E)
+    if not ns.coherent:
+        return jnp.where(parts[0] / (parts[1] + parts[0]) >= u, 0, 1).astype(jnp.int32)
+    total = parts[0]
+    for x in parts[1:]:
+        total = total + x
+    chosen = jnp.full(E.shape, -1, jnp.int32)
+    rem = u
+    for i, x in enumerate(parts):
+        frac = x / total
+        chosen = jnp.where((chosen < 0) & (rem < frac), i, chosen)
+        rem = rem - frac
+    return jnp.where(chosen < 0, len(parts) - 1, chosen)
+
+
+def dsigma_target(ns, idx, E, x):
+    """dsigma/dE_f on each row's target."""
+    if ns.coherent:
+        return dsigma_coherent(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa, ns.A[idx], ns.Z[idx])
+    return jnp.where(idx == 0, dsigma_p(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa),
+                     dsigma_n(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa))
 
 
 def recoil(ns, key, key_choice, key_phi, dm, live, max_rounds=10_000):
     """Nucleon_Scatter::probscatter(det, DM, Nucleon) after its accept, and scatterevent, for each candidate DM.
 
-    Returns (nucleon four-momentum, Recoil_DM four-momentum, target (0 proton, 1 neutron), scattered, done): a DM
-    whose chosen nucleon has an empty E_f window is not scattered (stock's probscatter returns false there), and
-    `done` is False only for a row whose rejection loop ran out of rounds. Only `live` rows (prob > 0) are sampled.
-    Random numbers: the proton/neutron choice, then (E_f, accept) pairs, then phi, from their own keys."""
+    Returns (target four-momentum, Recoil_DM four-momentum, target index (incoherent 0 proton, 1 neutron; coherent
+    the material), scattered, done): a DM whose chosen target has an empty E_f window is not scattered (stock's
+    probscatter returns false there), and `done` is False only for a row whose rejection loop ran out of rounds.
+    Only `live` rows (prob > 0) are sampled. Random numbers: the target choice, then (E_f, accept) pairs, then phi,
+    from their own keys."""
     from . import rng
     from .kinematics import phi, rotate_y, rotate_z, theta
     E = dm[:, 0]
     k = dm.shape[0]
-    xp, xn = xdm(ns, E)
-    proton = xp / (xn + xp) >= jax.random.uniform(key_choice, (k,), dtype=rng.FLOAT)
-    mN = jnp.where(proton, MP, MN)
+    idx = choose_target(ns, E, jax.random.uniform(key_choice, (k,), dtype=rng.FLOAT))
+    mN = ns.mass[idx]
     hi = scat_max(E, ns.t_min)
     lo = scat_min(E, ns.m_dm, mN, ns.t_max)
     scattered = live & ~(hi < lo)
 
     def dsig(x):
-        return jnp.where(proton, dsigma_p(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa),
-                         dsigma_n(E, x, ns.m_dm, ns.m_v, ns.alpha_d, ns.kappa))
-    xmax = jnp.where(proton, interpolate(ns, ns.max_p, E), interpolate(ns, ns.max_n, E))
-    bar = jnp.maximum(dsig(hi), xmax)
+        return dsigma_target(ns, idx, E, x)
+    bar = jnp.maximum(dsig(hi), interpolate(ns, ns.mx, E, idx))
 
     def cond(st):
         xe, done, r = st
@@ -375,11 +471,11 @@ def recoil(ns, key, key_choice, key_phi, dm, live, max_rounds=10_000):
     px, py, pz = pN * jnp.sin(th) * jnp.cos(ph), pN * jnp.sin(th) * jnp.sin(ph), jnp.cos(th) * pN
     n4 = jnp.stack([jnp.sqrt(mN * mN + px * px + py * py + pz * pz), px, py, pz], axis=-1)
     n4 = rotate_z(rotate_y(n4, theta(dm)), phi(dm))
-    # a DM that does not scatter (prob 0, or an empty E_f window) has no nucleon: zero, so that the pipeline's
+    # a DM that does not scatter (prob 0, or an empty E_f window) has no target: zero, so that the pipeline's
     # finiteness check sees only sampled rows
     n4 = jnp.where(scattered[:, None], n4, 0.0)
     rp = dm[:, 1:] - n4[:, 1:]
     r4 = jnp.concatenate([jnp.sqrt(ns.m_dm ** 2 + rp[:, 0] ** 2 + rp[:, 1] ** 2 + rp[:, 2] ** 2)[:, None], rp], axis=-1)
     ang = theta(n4)
     ang_ok = ((ns.min_angle <= 0) | (ang > ns.min_angle)) & ((ns.max_angle > 2 * pi) | (ang < ns.max_angle))
-    return n4, r4, jnp.where(proton, 0, 1).astype(jnp.int32), scattered & ang_ok, done
+    return n4, r4, idx, scattered & ang_ok, done
