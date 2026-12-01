@@ -315,3 +315,42 @@ def test_baryonic_nucleon(dump):
     for n, tmin, tmax, mx, E, tot, mval in dump["baryonic_table"]:
         got = nucleon._table_point(funcs[int(n)], E, mx, masses[int(n)], MV, ALD, KAP, tmin, tmax)
         np.testing.assert_allclose(got, (tot, mval), rtol=1e-9, atol=0)
+
+
+def test_pion_inelastic(dump):
+    if "pion_table" not in dump:
+        pytest.skip("v0_dump.txt predates the Pion_Inelastic entries (rebuild the harness)")
+    from bdnmc_jax import pion_inelastic as pin
+    from bdnmc_jax.constants import MASS_NEUTRON, MASS_PROTON
+    ff = pin.form_factor(host=True)
+    mN = (MASS_PROTON, MASS_NEUTRON)
+    g = dump["pion_gm"]
+    close([pin.GM(float(q2), ff) for q2 in g[:, 0]], g[:, 1], 1e3)  # the interpolation's index rounds
+    for n, mx, E, lo, hi in dump["pion_er"]:
+        a, b, c = pin._er_parts(E, mx, mN[int(n)])
+        close(pin.er_max(E, mx, mN[int(n)]), hi)
+        close(pin.er_min(E, mx, mN[int(n)]), lo, (a + b) / abs(a - b))
+    t = dump["pion_theta"]
+    got = np.array([pin.er_to_theta(E, ER, mx, mN[int(n)]) for n, mx, E, ER in t[:, :4]])
+    # compared as cos(theta): acos is ill-conditioned at the window's ends, where cos theta is 1 (both codes NaN
+    # where rounding takes it above 1)
+    assert (np.isnan(got) == np.isnan(t[:, 4])).all()
+    ok = ~np.isnan(got)
+    np.testing.assert_allclose(np.cos(got[ok]), np.cos(t[ok, 4]), rtol=0, atol=1e-12)
+    d = dump["pion_dsigma"]
+    branch = {0: pin.DELTA_TO_PI0, 2: pin.DELTA_TO_PI0 + pin.DELTA_TO_PION_CHARGED}
+    ds = np.array([pin.dsigma(E, ER, mx, MV, ALD, KAP, mN[int(n)], ff, branch[int(fs)])
+                   for fs, n, mx, E, ER in d[:, :5]])
+    np.testing.assert_allclose(ds, d[:, 5], rtol=1e-10, atol=0)
+    emin = {}
+    for fs, mx, e in dump["pion_emin"]:
+        emin[(int(fs), mx)] = max(mx + 0.1 / 100.0, max(pin.edm_kinetic_min(mx, MASS_NEUTRON),
+                                                         pin.edm_kinetic_min(mx, MASS_PROTON)))
+        assert emin[(int(fs), mx)] == pytest.approx(e, rel=1e-15)
+    for (fs, mx), e0 in emin.items():
+        _, sig, smax = pin.tables(mx, MV, ALD, KAP, e0, 8.9, 0.1, ff, branch[fs])
+        res = (8.9 - e0) / (sig.shape[1] - 1)
+        rows = dump["pion_table"][(dump["pion_table"][:, 0] == fs) & (dump["pion_table"][:, 1] == mx)]
+        tab = [np.r_[v, 0.0] for v in (sig[0], sig[1], smax[0], smax[1])]
+        got = np.array([[pin._interp_host(E, e0, 8.9, res, y) for y in tab] for E in rows[:, 2]])
+        np.testing.assert_allclose(got, rows[:, 3:], rtol=1e-9, atol=0)

@@ -15,8 +15,10 @@ FLOAT = jax.dtypes.canonicalize_dtype(jnp.float64)
 INT = jax.dtypes.canonicalize_dtype(jnp.int64)
 
 # Stage ids (fold_in constants); new stages get new ids, existing ids never change meaning.
-CHANNEL, PARENT, PARENT_PHI, DECAY, ACCEPT, RECOIL, RECOIL_PHI, POSITION, OFFSHELL, TARGET = range(10)
-# TARGET: NCE_nucleon's proton/neutron choice (a new stream; the earlier ones are unchanged)
+CHANNEL, PARENT, PARENT_PHI, DECAY, ACCEPT, RECOIL, RECOIL_PHI, POSITION, OFFSHELL, TARGET, PION_CHARGE, \
+    DELTA_DECAY = range(12)
+# TARGET: NCE_nucleon's and Pion_Inelastic's proton/neutron choice; PION_CHARGE: Pion_Inelastic_Charged's pi0 or
+# charged pion; DELTA_DECAY: the Delta -> N pi angles (new streams; the earlier ones are unchanged)
 
 
 def block_key(seed, channel, block):

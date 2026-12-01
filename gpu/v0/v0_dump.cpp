@@ -16,6 +16,17 @@
 #include "../BdNMC_LANL/src/DMNscattering.h"
 #include "../BdNMC_LANL/src/DMNscattering_Baryonic.h"
 #include <functional>
+// Scatter.h's own includes first, so that only its classes see the define: Pion_Inelastic's kinematics, cross
+// section and tables are private members, read here without changing stock
+#include <iostream>
+#include <list>
+#include <memory>
+#include <vector>
+#include "Random.h"
+#include "DMgenerator.h"
+#define private public
+#include "Scatter.h"
+#undef private
 
 #include <cmath>
 #include <cstdio>
@@ -271,6 +282,41 @@ int main() {
                                 tot, mval);
                 }
             }
+        }
+    // Pion_Inelastic (final_state 0: pi0, branching 2/3; 2: pi0 or charged, 1): the Delta's energy limits and angle,
+    // G_M, dsigma/dER on proton and neutron, the threshold Edmmin and the tables through Linear_Interpolation
+    for (int fs : {0, 2})
+        for (double mx : {0.005, 0.02}) {
+            // as Kinetic_Mixing: (mdm + EDMRES / 100, max_dm_energy, EDMRES, mdm, mv, alD, kappa, max_scatter_energy,
+            // min_scatter_energy, final_state)
+            Pion_Inelastic pin(mx + 0.1 / 100.0, 8.9, 0.1, mx, mv, alD, kap, 2.0, 0.0, fs);
+            std::printf("pion_emin %d %.17g %.17g\n", fs, mx, pin.Edmmin);
+            for (int i = 0; i <= 24; i++) {
+                double E = pin.Edmmin - 0.05 + (8.9 - pin.Edmmin + 0.1) * i / 24.0;
+                std::printf("pion_table %d %.17g %.17g %.17g %.17g %.17g %.17g\n", fs, mx, E,
+                            pin.proton_cross->Interpolate(E), pin.neutron_cross->Interpolate(E),
+                            pin.proton_cross_maxima->Interpolate(E), pin.neutron_cross_maxima->Interpolate(E));
+            }
+            for (int i = 0; i <= 12; i++) {
+                double E = pin.Edmmin + 0.01 + 20.0 * std::pow(i / 12.0, 2);
+                for (int n = 0; n < 2; n++) {
+                    double mN = n == 0 ? MASS_PROTON : MASS_NEUTRON;
+                    double lo = pin.Ermin(E, mx, mN), hi = pin.Ermax(E, mx, mN);
+                    if (fs == 0) std::printf("pion_er %d %.17g %.17g %.17g %.17g\n", n, mx, E, lo, hi);
+                    for (int j = 0; j <= 10; j++) {
+                        double ER = lo + (hi - lo) * j / 10.0;
+                        if (fs == 0) std::printf("pion_theta %d %.17g %.17g %.17g %.17g\n", n, mx, E, ER,
+                                                 pin.Er_to_theta(E, ER, mx, mN));
+                        std::printf("pion_dsigma %d %d %.17g %.17g %.17g %.17g\n", fs, n, mx, E, ER,
+                                    pin.dsigma_dER_N(E, ER, mx, mv, alD, kap, mN));
+                    }
+                }
+            }
+            if (fs == 0 && mx == 0.005)
+                for (int i = 0; i <= 40; i++) {
+                    double q2 = -0.25 + 31.0 * i / 40.0;
+                    std::printf("pion_gm %.17g %.17g\n", q2, pin.GM(q2));
+                }
         }
     return 0;
 }

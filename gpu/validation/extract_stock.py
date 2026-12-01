@@ -4,6 +4,9 @@ Stock writes, per accepted DM, the lines `DM`, `Recoil_DM`, `electron` (probscat
 the recoil right after the DM, so the electron's DM is the last `DM` line before it); for NCE_nucleon the recoil
 line is `proton`, `neutron` or (coherent) the material instead (kept in the same `electron` array); the parent is the event's
 `pion`, `eta`, `rho`, `omega` or `phi` line, or its `V` line when there is no meson (proton bremsstrahlung).
+Pion_Inelastic writes `DM`, `Recoil_DM`, `Delta`, the nucleon (`Proton`, `Neutron`) and the pion (`pi0`, `pi+`,
+`pi-`): the pion goes in the `electron` array (the particle its cuts act on), the Delta and the nucleon in their own
+arrays, the pion's name in `pion_name`.
 Particle line: name E px py pz m x0 y0 z0 t0 x1 y1 z1 t1 KE p*c0 p*c1 (Particle::report).
 Usage: extract_stock.py <events.dat> <out.npz>
 """
@@ -14,6 +17,8 @@ import numpy as np
 
 
 PARENTS = ("pion", "eta", "rho", "omega", "phi")
+PIONS = ("pi0", "pi+", "pi-")
+NUCLEONS = ("Proton", "Neutron")  # Pion_Inelastic's names (Nucleon_Scatter writes proton, neutron)
 
 
 def extract(path):
@@ -21,6 +26,7 @@ def extract(path):
     its material) the line right after `Recoil_DM` (probscatter inserts the target, then the recoil DM, right after
     the DM). Its name is kept in `target_name` when it is not an electron."""
     e, dm, par, vtx, names = [], [], [], [], []
+    delta, nucleon = [], []
     last_dm = last_pion = None
     prev = None
     with open(path) as f:
@@ -36,7 +42,11 @@ def extract(path):
                 last_pion = [float(x) for x in tok[1:5]]
             elif name == "DM":
                 last_dm = [float(x) for x in tok[1:5]]
-            elif name in ("electron", "proton", "neutron") or (prev == "Recoil_DM" and name not in ("V", "Recoil_DM")):
+            elif name == "Delta":
+                delta.append([float(x) for x in tok[1:5]])
+            elif name in NUCLEONS:
+                nucleon.append([float(x) for x in tok[1:5]])
+            elif name in ("electron", "proton", "neutron") + PIONS or (prev == "Recoil_DM" and name not in ("V", "Recoil_DM")):
                 if last_dm is None or last_pion is None:
                     raise ValueError(f"{name} without DM/pion: {line!r}")
                 names.append(name)
@@ -46,7 +56,11 @@ def extract(path):
                 par.append(last_pion)
             prev = name
     out = {"electron": np.array(e), "dm": np.array(dm), "parent": np.array(par), "vertex": np.array(vtx)}
-    if any(n != "electron" for n in names):
+    if delta:  # Pion_Inelastic: one Delta, nucleon and pion per accepted DM
+        if not (len(delta) == len(nucleon) == len(e)):
+            raise ValueError(f"{path}: {len(delta)} Delta, {len(nucleon)} nucleon and {len(e)} pion lines")
+        out |= {"delta": np.array(delta), "nucleon": np.array(nucleon), "pion_name": np.array(names)}
+    elif any(n != "electron" for n in names):
         out["target_name"] = np.array(names)
     return out
 

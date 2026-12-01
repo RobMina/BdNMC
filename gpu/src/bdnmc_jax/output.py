@@ -18,7 +18,9 @@ Particle fields as stock fills them:
   `particle_list_position true`;
 - `DM`: origin the same as the parent's, end = interaction point; the last two fields are the distances to the
   detector entry and exit;
-- `Recoil_DM` and `electron`: origin = interaction point, end zero.
+- `Recoil_DM` and `electron`: origin = interaction point, end zero;
+- Pion_Inelastic: `Recoil_DM`, `Delta` (origin and end the interaction point), the nucleon (`Proton` or `Neutron`)
+  and the pion (`pi0`, `pi+`, `pi-`), the last two with origin the interaction point and end zero.
 
 Two deliberate differences, both documented in docs/install-and-quickstart.md:
 - `<events>` in the Summary line is the number of events written, not the card's samplesize (the port runs a
@@ -29,8 +31,8 @@ Two deliberate differences, both documented in docs/install-and-quickstart.md:
 HDF5 (`write_hdf5`) holds the same accepted rows as arrays, with a `weight` per row whose sum is the predicted
 number of signal events in both modes, and the run's card and settings as attributes.
 
-HEPEVT text (`write_hepevt`) is the input of detector simulations' text generators: the recoil electron and recoil
-DM of every accepted DM, in a detector frame the caller gives (experiment integrations supply their own frames).
+HEPEVT text (`write_hepevt`) is the input of detector simulations' text generators: the recoil electron (nucleon
+or nucleus; Pion_Inelastic: the nucleon and the pion) and recoil DM of every accepted DM, in a detector frame the caller gives (experiment integrations supply their own frames).
 """
 import json
 from pathlib import Path
@@ -40,6 +42,7 @@ import numpy as np
 
 from . import card as cardmod, rng
 from .constants import MASS_ELECTRON, MASS_ETA, MASS_NEUTRON, MASS_PION_NEUTRAL, MASS_PROTON, momega, mphi, mrho
+from .pion_inelastic import MDELTA, SPECIES
 
 # Parent line per production channel as stock writes it (name, mass); None: no parent line (proton brem events
 # start with the V). Channel name in the summary file: DMGenerator::Channel_Name.
@@ -92,7 +95,8 @@ def target_masses(res, rows=None):
     idx = np.asarray(c["target"]) if rows is None else np.asarray(c["target"])[rows]
     return table[idx]
 HDF5_KEYS = ("block", "trial", "slot", "prob", "L", "dm", "electron", "recoil_dm", "vertex", "mediator", "parent",
-             "crossing", "origin", "med_mass", "channel", "timing", "target")  # per accepted DM, after event and weight;
+             "crossing", "origin", "med_mass", "channel", "timing", "target", "delta", "nucleon",
+             "species")  # per accepted DM, after event and weight;
 # channel: index into the run's channels (attribute `channels`), cards with several production channels only
 
 
@@ -219,6 +223,12 @@ def write_text(res, path, summary_path=None, run=None):
                 v = tuple(c["vertex"][r])
                 lines.append(_particle("DM", c["dm"][r], card.mass_dm, od, v, tuple(c["crossing"][r])))
                 lines.append(_particle("Recoil_DM", c["recoil_dm"][r], card.mass_dm, v, zero4))
+                if "species" in c:  # Pion_Inelastic: the Delta, then its nucleon and pion
+                    n_name, n_mass, _, p_name, p_mass, _ = SPECIES[int(c["species"][r])]
+                    lines.append(_particle("Delta", c["delta"][r], MDELTA, v, v))
+                    lines.append(_particle(n_name, c["nucleon"][r], n_mass, v, zero4))
+                    lines.append(_particle(p_name, c["electron"][r], p_mass, v, zero4))
+                    continue
                 name, mass, _ = _target(c, r, targets)
                 p4 = np.asarray(c["electron"][r], dtype=np.float64)
                 if targets is not None:  # the energy from the momentum (float32 cannot hold a nucleus's T)
@@ -303,7 +313,8 @@ def write_hepevt(res, path, origin=(0.0, 0.0, 0.0), rotation=None, length_unit="
     TextFileGen, edep-sim's HEPEVT kinematics): per event a line `<event index> <number of particles>`, then one line
     per particle `status pdg mother1 mother2 daughter1 daughter2 px py pz E m x y z t`, momenta and masses in GeV.
     Each accepted DM contributes its recoil electron (status 1, PDG 11: tracked; for NCE_nucleon its proton 2212 or
-    neutron 2112, or, coherent, the nucleus 100ZZZAAA0) and its recoil DM (status
+    neutron 2112, or, coherent, the nucleus 100ZZZAAA0; for Pion_Inelastic its nucleon and its pion, 111 or +-211,
+    both status 1, without the Delta) and its recoil DM (status
     `dm_status`, PDG `dm_pdg`; 2 and 18 by default, so a simulation does not track it), both at the interaction point;
     `links` fills the mother1 mother2 daughter1 daughter2 fields (no links; a reader may want e.g. "0 -1 -1 -1").
     An event holds every interaction of one BdNMC event (each particle line carries its own vertex); with
@@ -328,6 +339,11 @@ def write_hepevt(res, path, origin=(0.0, 0.0, 0.0), rotation=None, length_unit="
     if targets is not None:  # nucleon signals: the target's energy from its momentum, as in write_text
         e4[:, 0] = recoil_energy(e4[:, 1:], target_masses(res, rows))
     pe, pd = e4[:, 1:] @ rot.T, d4[:, 1:] @ rot.T
+    pion = "species" in c
+    if pion:  # Pion_Inelastic: the nucleon and the pion are tracked (the Delta is not written)
+        n4 = np.asarray(c["nucleon"], dtype=float)[rows]
+        pn, sp = n4[:, 1:] @ rot.T, np.asarray(c["species"])[rows]
+    per_row = 3 if pion else 2
     if per_interaction:
         starts = np.arange(len(event))
     else:
@@ -336,10 +352,15 @@ def write_hepevt(res, path, origin=(0.0, 0.0, 0.0), rotation=None, length_unit="
     g = "{:.10g}".format
     with open(path, "w") as f:
         for i, (a, b) in enumerate(zip(starts, ends)):
-            lines = [f"{i} {2 * (b - a)}\n"]
+            lines = [f"{i} {per_row * (b - a)}\n"]
             for r in range(a, b):
                 x = " ".join(g(v) for v in (*pos[r], t[r]))
-                _, mass, pdg = _target(c, rows[r], targets)
+                if pion:
+                    _, n_mass, n_pdg, _, mass, pdg = SPECIES[int(sp[r])]
+                    lines.append(f"1 {n_pdg} {links} {g(pn[r, 0])} {g(pn[r, 1])} {g(pn[r, 2])} {g(n4[r, 0])} "
+                                 f"{g(n_mass)} {x}\n")
+                else:
+                    _, mass, pdg = _target(c, rows[r], targets)
                 lines.append(f"1 {pdg} {links} {g(pe[r, 0])} {g(pe[r, 1])} {g(pe[r, 2])} {g(e4[r, 0])} "
                              f"{g(mass)} {x}\n")
                 lines.append(f"{dm_status} {dm_pdg} {links} {g(pd[r, 0])} {g(pd[r, 1])} {g(pd[r, 2])} {g(d4[r, 0])} "
