@@ -341,7 +341,12 @@ def test_pion_inelastic(dump):
     branch = {0: pin.DELTA_TO_PI0, 2: pin.DELTA_TO_PI0 + pin.DELTA_TO_PION_CHARGED}
     ds = np.array([pin.dsigma(E, ER, mx, MV, ALD, KAP, mN[int(n)], ff, branch[int(fs)])
                    for fs, n, mx, E, ER in d[:, :5]])
-    np.testing.assert_allclose(ds, d[:, 5], rtol=1e-10, atol=0)
+    # relative to the peak of its window (the 11 points of one fs, nucleon, mass and energy): at the window's end
+    # dsigma goes to 0 and its numerator cancels, so a relative bound cannot hold there
+    peak = np.repeat(np.abs(d[:, 5]).reshape(-1, 11).max(axis=1), 11)
+    assert (np.abs(ds - d[:, 5]) <= 1e-11 * peak).all(), np.max(np.abs(ds - d[:, 5]) / peak)
+    inner = np.abs(d[:, 5]) > 1e-3 * peak
+    np.testing.assert_allclose(ds[inner], d[inner, 5], rtol=1e-10, atol=0)
     emin = {}
     for fs, mx, e in dump["pion_emin"]:
         emin[(int(fs), mx)] = max(mx + 0.1 / 100.0, max(pin.edm_kinetic_min(mx, MASS_NEUTRON),

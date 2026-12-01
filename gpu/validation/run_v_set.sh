@@ -18,6 +18,8 @@
 # V_SET=baryonic_ad1e3 the six NCE_nucleon_baryonic points at alpha_D 1e-3 (v_config_baryonic_ad1e3.json), 2e9 (mb
 # pi0) and 8e7 (the others); V_SET=baryonic (alpha_D 1e-6, v_config_baryonic.json) was superseded before any
 # comparison: its pi0 branching integral does not converge, and its cards are replaced.
+# V_SET=pioninel the seven Pion_Inelastic points (v_config_pioninel.json: Pion_Inelastic, Pion_Inelastic_Charged,
+# Inelastic_Delta_to_Gamma), 2e9 (mb pi0) and 8e7 (the others).
 set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out_dir=${V_OUT:-$root/validation/out/v}
@@ -67,6 +69,10 @@ case ${V_SET:-pi0} in
     baryonic_ad1e3) specs="mb_pi0_baryonic_m005:2000000000 mb_pi0_baryonic_m020:2000000000
                      he_pi0_baryonic_cuboid_m005:80000000 he_brem_baryonic_cuboid_m005:80000000
                      mb_pi0_baryonic_coherent_m005:2000000000 he_pi0_baryonic_coherent_argon_cuboid_m005:80000000" ;;
+    pioninel) specs="mb_pi0_pioninel_m005:2000000000 mb_pi0_pioninel_m020:2000000000
+                     he_pi0_pioninel_cuboid_m005:80000000 he_brem_pioninel_cuboid_m005:80000000
+                     mb_pi0_pioninel_charged_m005:2000000000 he_pi0_pioninel_charged_cuboid_m005:80000000
+                     mb_pi0_deltagamma_m005:2000000000" ;;
     *) echo "unknown V_SET ${V_SET}"; exit 2 ;;
 esac
 for spec in $specs; do
