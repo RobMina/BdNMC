@@ -6,7 +6,7 @@ G1 A100 node) are described in [test-environments.md](test-environments.md); thr
 
 **Status (2026-12-01).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
 `DecayDM` and off-shell `DecayDM_Off_Shell`, and proton bremsstrahlung (`V_decay` with `proton_brem`); sphere,
-cylinder and cuboid detectors; `NCE_electron` and `NCE_nucleon` (incoherent and coherent); one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
+cylinder and cuboid detectors; `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent); one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
 - **pi0, `parent_sampler="stock"`** (the default) passes V0, V1 and V2 on CPU (L1) and on an A100 (G1).
 - **pi0, `parent_sampler="envelope"`** is validated on G1 under a pre-declared repeat rule, after failing V2 once
   (see [below](#the-envelope-sampler)).
@@ -39,6 +39,9 @@ cylinder and cuboid detectors; `NCE_electron` and `NCE_nucleon` (incoherent and 
   float32 against float64 misses one tail statistic ([below](#nce_nucleon), 2026-12-01).
 - **Coherent NCE_nucleon** passes V1 and V2 against stock on G2 in float64 at the first attempt and in float32 after
   its recoil was rewritten in T ([below](#coherent-nce_nucleon), 2026-12-01).
+- **NCE_nucleon_baryonic** (incoherent and coherent) passes V1 and V2 against stock on G2 in float64 and float32, and
+  float32 against float64, at the first attempt at alpha_D 1e-3; a first freeze at 1e-6 was replaced before any
+  comparison, as its production integral does not converge ([below](#nce_nucleon_baryonic), 2026-12-01).
 - **Not validated yet:** the other signals and other models ([list](#not-validated-yet)).
 - **Event output** (text and HDF5) is tested for format and content ([Unit tests](#unit-tests)); it does not change
   the physics.
@@ -739,6 +742,49 @@ nucleus's kinetic energy window is [1e-5, 0.01] GeV (coherent recoils are small)
 - **V0:** `CoherentFormFactor` for A = 1, 12, 16, 40, `dsigmadEdmP_coherent` for carbon and hydrogen, and 104 table
   points built with stock's functions and the card's material masses (CI, 17 tests).
 
+### NCE_nucleon_baryonic
+
+`signal_channel NCE_nucleon_baryonic`: the `NCE_nucleon` machinery (tables, interpolation, recoil, coherent switch,
+float32 T forms) with `DMNscattering_Baryonic`'s three cross sections. A vector coupled to baryon number, with quark
+couplings g_u = sqrt(4 pi alpha_D) / 3 - 2 kappa sqrt(4 pi alpha) / 3 and g_d = sqrt(4 pi alpha_D) / 3 + kappa sqrt(4 pi
+alpha) / 3, the BBA-03 form factors in isovector and isoscalar combinations (strange terms zero, as stock) and the
+prefactor alpha_D; coherent, A^2 F(q)^2 times the point-nucleus cross section with alpha_D^2 and no kappa. Production
+is unchanged (kinetic mixing). `gpu/validation/v_config_baryonic_ad1e3.json` (written by `phase0/make_baryonic_cards.py
+--freeze` after a rate probe, before the first comparison): criteria copied unchanged from `v_config.json`.
+
+| Points | From | Signal |
+|---|---|---|
+| `mb_pi0_baryonic` (m_chi 5, 20 MeV) | the `mb` cards (Sanford-Wang, sphere) | incoherent, T in [0.035, 0.9] GeV |
+| `he_pi0_baryonic_cuboid`, `he_brem_baryonic_cuboid` | the `he` cards (bmpt, brem; cuboid) | incoherent, T in [0.035, 2] GeV |
+| `mb_pi0_baryonic_coherent` | `mb_pi0_m005` | coherent, carbon + hydrogen, T in [1e-5, 0.01] GeV |
+| `he_pi0_baryonic_coherent_argon_cuboid` | `he_pi0_cuboid_m005` | coherent, argon only |
+
+- **alpha_D 1e-3** on every point. The baryonic cross sections go as alpha_D^2 with no kappa^2, so the base cards' 0.1
+  gives scattering probabilities of 0.14 (incoherent) to 54 (coherent argon) per detector crossing; at 1e-3 they are
+  1.4e-5 to 5.4e-3.
+- **A first freeze at alpha_D 1e-6** (`v_config_baryonic.json`, kept as frozen; its cards are replaced and
+  `V_SET=baryonic` refuses) was never compared. At 1e-6 the V is so narrow that the pi0 -> gamma chi chi branching
+  integral (`DoubleExponential_adapt` over s) does not converge: stock warns on stderr and goes on with a branching
+  ratio 0.7 % high at m_chi 5 MeV and 10 % low at 20 MeV, and the port refuses the card. The integral converges for
+  alpha_D >= 1e-5 (`gpu/validation/branching_convergence.py`; in about a second at 1e-3). The set was refrozen at 1e-3
+  with new seeds; the run sizes and the criteria are unchanged.
+- **Port runs:** 2e9 trials per `mb_pi0` point, 8e7 per other point (`V_SET=baryonic_ad1e3`), on G2.
+  **References:** 5e5 events per point in 4 or 8 parts and 8 weighted replicas, on C1 (84 runs).
+
+| Configuration | Env | Commit | V1: max \|pull\| / mean pull / chi2 p | V2: KS p / min p / max tail pull | Result |
+|---|---|---|---|---|---|
+| float64 | G2 | `9bdb9e2` | 1.30 / +0.25 / 0.53 | 0.71 / 0.014 / 1.40 | **pass** |
+| float32 | G2 | `9bdb9e2` | 2.20 / +0.65 / 0.27 | 0.62 / 0.0092 / 1.89 | **pass** |
+| float32 against float64 | G2 | `9bdb9e2` | 1.67 / +0.54 / 0.68 | 0.93 / 0.018 / 2.45 | **pass** |
+
+- **At the first attempt** at alpha_D 1e-3, both precisions.
+- **Per point:** port / stock weighted - 1 within -0.06 % and +0.10 % (float64), -0.02 % and +0.23 % (float32).
+- **V2:** float64 3 of 84 p-values below 0.05 (4.2 expected), none below 0.01; float32 6 and 1; float32 against
+  float64 2 and none.
+- **Secondary:** within its tolerance at every point (stock unweighted within 0.43 % of the port's weighted `se`).
+- **V0:** the proton, neutron and coherent (carbon) baryonic cross sections on an (E, E_f) grid at two masses (858
+  values) and 156 table points built with stock's integrator and minimizer (CI).
+
 ### V1 and V2 on a V100
 
 The five V sets rerun unchanged (same points, trials and seeds, frozen configs; commit `51d982f`, float64, stock
@@ -905,7 +951,10 @@ request, environment C1 in [test-environments.md](test-environments.md)):
   window and split proton/neutron by the cross-section share; empty windows drop the DM; text output names the
   nucleon; coherent mode: the form factor (1 at q = 0, falling) and the Z^2 enhancement, the card's masses and A, Z
   per material, events and the material split, output names; float32's T forms equal stock's E_f forms in float64,
-  and float32 coherent runs (carbon, argon) keep the recoil (finite, in the window, T spectrum as float64's).
+  and float32 coherent runs (carbon, argon) keep the recoil (finite, in the window, T spectrum as float64's);
+  baryonic: host and device cross sections and their T forms agree, g_u - g_d = -kappa sqrt(4 pi alpha), the
+  proton's F1 at q^2 = 0 is 2 g_u + g_d, the coherent cross section does not depend on kappa, and incoherent and
+  coherent runs conserve momentum and differ from `NCE_nucleon` on the same card.
 - **Card options** (`test_card_options.py`): offsets read with stoi and added up, a zero offset changes nothing,
   an offset equals the detector moved back by it (pi0 and brem), the vector mesons' offset reaches the meson only, a
   list's positions plus the offset; `max_meson_momentum` caps BMPT, is refused above its kinematic limit and is
@@ -924,5 +973,6 @@ copied into that job's code tree.
 - the envelope sampler with off-shell decays or with `particle_list` (not run), and the brem envelope in float32;
 - off-shell eta decay in V1/V2 (only pi0 has reference points);
 - V2 of the parent histograms for `particle_list` (see [above](#particle_list));
-- signal channels other than `NCE_electron` and `NCE_nucleon` (incoherent and coherent), and models other than
+- signal channels other than `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent), and
+  models other than
   `Dark_Photon`.
