@@ -15,7 +15,9 @@
 # points) and 8e7 (the other he points); V_SET=nucleon the eight NCE_nucleon points (v_config_nucleon.json), 2e9
 # (mb pi0) and 8e7 (the others); V_SET=coherent the seven coherent NCE_nucleon points (v_config_coherent.json), 2e9
 # (mb pi0) and 8e7 (the others).
-# V_SET=baryonic the six NCE_nucleon_baryonic points (v_config_baryonic.json), 2e9 (mb pi0) and 8e7 (the others).
+# V_SET=baryonic_ad1e3 the six NCE_nucleon_baryonic points at alpha_D 1e-3 (v_config_baryonic_ad1e3.json), 2e9 (mb
+# pi0) and 8e7 (the others); V_SET=baryonic (alpha_D 1e-6, v_config_baryonic.json) was superseded before any
+# comparison: its pi0 branching integral does not converge, and its cards are replaced.
 set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out_dir=${V_OUT:-$root/validation/out/v}
@@ -61,7 +63,8 @@ case ${V_SET:-pi0} in
     coherent) specs="mb_pi0_coherent_m005:2000000000 mb_pi0_coherent_m020:2000000000 mb_brem_coherent_m005:80000000
                      he_pi0_coherent_cuboid_m005:80000000 he_brem_coherent_cuboid_m005:80000000
                      he_pi0_coherent_argon_cuboid_m005:80000000 mb_pi0_coherent_coarse_m005:2000000000" ;;
-    baryonic) specs="mb_pi0_baryonic_m005:2000000000 mb_pi0_baryonic_m020:2000000000
+    baryonic) echo "V_SET=baryonic superseded by baryonic_ad1e3 (v_config_baryonic.json's cards are replaced)"; exit 2 ;;
+    baryonic_ad1e3) specs="mb_pi0_baryonic_m005:2000000000 mb_pi0_baryonic_m020:2000000000
                      he_pi0_baryonic_cuboid_m005:80000000 he_brem_baryonic_cuboid_m005:80000000
                      mb_pi0_baryonic_coherent_m005:2000000000 he_pi0_baryonic_coherent_argon_cuboid_m005:80000000" ;;
     *) echo "unknown V_SET ${V_SET}"; exit 2 ;;

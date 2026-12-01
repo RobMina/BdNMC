@@ -8,11 +8,14 @@ combinations, coherent A^2) through the nucleon machinery validated with NCE_nuc
 - he_pi0_baryonic_cuboid, he_brem_baryonic_cuboid: 120 GeV, cuboid, incoherent, T in [0.035, 2] GeV;
 - mb_pi0_baryonic_coherent: coherent on carbon + hydrogen, T in [1e-5, 0.01] GeV;
 - he_pi0_baryonic_coherent_argon_cuboid: coherent on argon, T in [1e-5, 0.01] GeV.
-All at alpha_D 1e-6 (the base cards' 0.1 would give scattering probabilities above 1: the baryonic cross sections
-go as alpha_D^2, with no kappa^2).
+All at alpha_D 1e-3: the base cards' 0.1 would give scattering probabilities above 1 (the baryonic cross sections
+go as alpha_D^2, with no kappa^2), and the first freeze's 1e-6 (v_config_baryonic.json, superseded before any
+comparison) narrows the V so much that the pi0 -> gamma chi chi branching integral does not converge (stock warns and
+goes on with a value 0.7 % high at m_chi 5 MeV and 10 % low at 20 MeV, the port refuses;
+validation/branching_convergence.py).
 Per point: cards/ref/<point>.dat, cards/ref_s/<point>_p<kk>.dat (split parts) and cards/ref_w/<point>_r<k>.dat
 (weighted replicas). Seeds from SEED0, unique over cards/. With --freeze it also writes
-validation/v_config_baryonic.json (v_config.json's V1/V2 unchanged), once: it is never overwritten, so freeze only
+validation/v_config_baryonic_ad1e3.json (v_config.json's V1/V2 unchanged), once: it is never overwritten, so freeze only
 after the stock runs are sized.
 Usage: make_baryonic_cards.py [--dry-run] [--freeze]
 """
@@ -26,9 +29,10 @@ from make_split_ref_cards import used_seeds
 
 HERE = Path(__file__).parent
 CARDS = HERE / "cards"
-# alpha_D 1e-6, a baryonic coupling: the baryonic cross sections go as alpha_D^2 with no kappa^2, so at the base
-# cards' 0.1 a DM's scattering probability is 0.14 (incoherent) to 54 (coherent argon) per detector crossing
-B = {"signal_channel": "NCE_nucleon_baryonic", "alpha_D": 1e-6}
+# alpha_D 1e-3: the baryonic cross sections go as alpha_D^2 with no kappa^2, so at the base cards' 0.1 a DM's
+# scattering probability is 0.14 (incoherent) to 54 (coherent argon) per detector crossing, at 1e-3 1.4e-5 to 5.4e-3;
+# the branching integral converges for alpha_D >= 1e-5 (in about a second at 1e-3), not at 1e-6
+B = {"signal_channel": "NCE_nucleon_baryonic", "alpha_D": 1e-3}
 BHE = B | {"max_scatter_energy": 2.0}
 BCOH = B | {"coherent": "true", "min_scatter_energy": 1e-5, "max_scatter_energy": 0.01}
 ARGON = ["material Argon", "number_density 2.11e22", "proton_number 18", "neutron_number 22", "electron_number 18",
@@ -57,8 +61,9 @@ SIZES = {
     "he_pi0_baryonic_coherent_argon_cuboid_m005": {"unweighted": (500_000, 60_000_000, 4), "weighted": HE_W},
 }
 PORT_TRIALS = {p: 2_000_000_000 if p.startswith("mb_pi0") else 80_000_000 for p in POINTS}
-SEED0 = 2026121800  # above the coherent cards (last 2026121703)
-V_CONFIG = HERE.parent / "validation" / "v_config_baryonic.json"
+SEED0 = 2026121900  # above the first (alpha_D 1e-6) baryonic freeze's cards (2026121801-890), never reused
+V_CONFIG = HERE.parent / "validation" / "v_config_baryonic_ad1e3.json"
+MANIFEST = CARDS / "MANIFEST_baryonic_ad1e3.json"
 
 
 def source(stem):
@@ -88,13 +93,15 @@ def write_v_config():
     cfg, sha = json.loads(base.read_text()), hashlib.sha256(base.read_bytes()).hexdigest()
     stem = {p: p.rsplit("_m", 1)[0] for p in POINTS}
     out = {"_comment": "V1/V2 for NCE_nucleon_baryonic (DMNscattering_Baryonic's cross sections; kinetic-mixing "
-                       "production) on validated production cards: pi0 Sanford-Wang and bmpt, proton brem, two "
+                       "production) at alpha_D 1e-3 on validated production cards: pi0 Sanford-Wang and bmpt, proton brem, two "
                        "masses, incoherent and coherent (carbon + hydrogen, argon). The recoil variables are the "
                        "nucleon's or nucleus's. Thresholds, binning and variables copied unchanged from v_config.json "
                        f"(sha256 {sha[:8]}...); only the points and stock runs differ. Stock references on UVA "
                        "standard nodes with the container build, unweighted split into parts "
                        "(make_baryonic_cards.py), 8 weighted replicas per point. Frozen before the first "
-                       "NCE_nucleon_baryonic port-against-stock comparison. compare_v.py records this file's sha256.",
+                       "NCE_nucleon_baryonic port-against-stock comparison. Supersedes v_config_baryonic.json (alpha_D 1e-6, "
+                       "where the pi0 -> gamma chi chi branching integral does not converge), which was never "
+                       "compared. compare_v.py records this file's sha256.",
            "copied_from": f"v_config.json (sha256 {sha})", "frozen": "2026-12-01",
            "stock_runs": {"unweighted": "phase0/out/ref_s/{stem}_p*/O2_uva",
                           "unweighted_parts": {stem[p]: SIZES[p]["unweighted"][2] for p in POINTS},
@@ -108,7 +115,7 @@ def write_v_config():
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--freeze", action="store_true", help="write validation/v_config_baryonic.json (once)")
+    ap.add_argument("--freeze", action="store_true", help="write validation/v_config_baryonic_ad1e3.json (once)")
     args = ap.parse_args()
     me = Path(__file__).name
     taken = {s: p for s, p in used_seeds(CARDS, None).items() if me not in p.read_text(errors="replace")}
@@ -146,7 +153,7 @@ def main():
         for path, card in out.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("\n".join(card) + "\n")
-        (CARDS / "MANIFEST_baryonic.json").write_text(json.dumps(manifest, indent=1))
+        MANIFEST.write_text(json.dumps(manifest, indent=1))
         if args.freeze:
             write_v_config()
     print(f"{len(out)} cards, {len(POINTS)} points, seeds {SEED0 + 1}-{seed}")

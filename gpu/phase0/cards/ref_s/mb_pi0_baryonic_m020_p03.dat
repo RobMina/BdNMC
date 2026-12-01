@@ -1,14 +1,14 @@
-# NCE_nucleon_baryonic card, make_baryonic_cards.py from mb_pi0_m020.dat (+ signal_channel NCE_nucleon_baryonic; alpha_D 1e-06).
+# NCE_nucleon_baryonic card, make_baryonic_cards.py from mb_pi0_m020.dat (+ signal_channel NCE_nucleon_baryonic; alpha_D 0.001).
 model Dark_Photon
 epsilon 1e-3
 dark_matter_mass 0.02
 dark_photon_mass 0.1
-alpha_D 1e-06
+alpha_D 0.001
 POT 2e20
 pi0_per_POT 0.9
 samplesize 62500
 max_trials 162500000
-seed 2026121822
+seed 2026121922
 burn_max 1000
 burn_timeout 20000
 beam_energy 8.9
