@@ -40,12 +40,22 @@ POINTS = {
     "he_pi0_pioninel_charged_cuboid_m005": ("he_pi0_cuboid_m005", PC, None),
     "mb_pi0_deltagamma_m005": ("mb_pi0_m005", PG, None),
 }
-# per point: unweighted (samplesize, max_trials, parts) and weighted (total trials, replicas); SIZED is False until
-# the port's rates (validation/channel_rates.py on these cards) have set them, and --freeze refuses before
-SIZED = False
+# per point: unweighted (samplesize, max_trials, parts) and weighted (total trials, replicas). Sized from the port's
+# rates (validation/channel_rates.py on these cards, 2026-12-01, accepted per trial: he_brem 0.154, he_pi0 (both
+# variants) 0.0243, mb_pi0 8.0e-4 (m_chi 5 MeV, all three variants) and 8.3e-4 (20 MeV)) and stock's 5 (mb) and 26
+# (he) us per trial on a UVA core: 5e5 events per point, max_trials about 3x the need, parts of ~10 min. Stock samples
+# the Delta energy for every hit in weighted mode (~2500 proposals each at 120 GeV), so its jobs get a 2 h limit.
+SIZED = True
 HE_W, MB_W = (80_000_000, 8), (480_000_000, 8)
-SIZES = {p: {"unweighted": (500_000, 1_000_000_000 if p.startswith("mb_") else 60_000_000, 8 if p.startswith("mb_") else 4),
-             "weighted": MB_W if p.startswith("mb_") else HE_W} for p in POINTS}
+SIZES = {
+    "mb_pi0_pioninel_m005": {"unweighted": (500_000, 2_000_000_000, 16), "weighted": MB_W},
+    "mb_pi0_pioninel_m020": {"unweighted": (500_000, 2_000_000_000, 16), "weighted": MB_W},
+    "he_pi0_pioninel_cuboid_m005": {"unweighted": (500_000, 60_000_000, 4), "weighted": HE_W},
+    "he_brem_pioninel_cuboid_m005": {"unweighted": (500_000, 10_000_000, 4), "weighted": HE_W},
+    "mb_pi0_pioninel_charged_m005": {"unweighted": (500_000, 2_000_000_000, 16), "weighted": MB_W},
+    "he_pi0_pioninel_charged_cuboid_m005": {"unweighted": (500_000, 60_000_000, 4), "weighted": HE_W},
+    "mb_pi0_deltagamma_m005": {"unweighted": (500_000, 2_000_000_000, 16), "weighted": MB_W},
+}
 PORT_TRIALS = {p: 2_000_000_000 if p.startswith("mb_pi0") else 80_000_000 for p in POINTS}
 SEED0 = 2026122000  # above the baryonic alpha_D 1e-3 cards (last 2026121990)
 V_CONFIG = HERE.parent / "validation" / "v_config_pioninel.json"
