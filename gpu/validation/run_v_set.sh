@@ -12,7 +12,8 @@
 # 2e9 (mb) trials each; V_SET=cylinder the five cylinder-detector points (v_config_cylinder.json), 2e9 (mb_pi0) and
 # 8e7 (the others) trials each; V_SET=cardopts the nine card-option points (v_config_cardopts.json: position
 # offsets, max_meson_momentum, Sanford-Wang parameter files, timing cuts), 2e9 (mb), 2e8 (the two max_meson_momentum
-# points) and 8e7 (the other he points).
+# points) and 8e7 (the other he points); V_SET=nucleon the eight NCE_nucleon points (v_config_nucleon.json), 2e9
+# (mb pi0) and 8e7 (the others).
 set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out_dir=${V_OUT:-$root/validation/out/v}
@@ -51,6 +52,10 @@ case ${V_SET:-pi0} in
                      he_list_offset_cuboid_m005:80000000 he_pi0_pmax_cuboid_m005:200000000
                      he_eta_pmax_cuboid_m005:200000000 mb_pi0_swfile_m005:2000000000 mb_eta_swfile_m005:2000000000
                      mb_pi0_timing_m045:2000000000 he_pi0_timing_cuboid_m045:80000000" ;;
+    nucleon) specs="mb_pi0_nucleon_m005:2000000000 mb_pi0_nucleon_m020:2000000000 mb_brem_nucleon_m005:80000000
+                    he_pi0_nucleon_cuboid_m005:80000000 he_pi0_nucleon_cuboid_m045:80000000
+                    he_brem_nucleon_cuboid_m005:80000000 he_list_nucleon_cuboid_m005:80000000
+                    mb_pi0_nucleon_coarse_m005:2000000000" ;;
     *) echo "unknown V_SET ${V_SET}"; exit 2 ;;
 esac
 for spec in $specs; do
