@@ -6,7 +6,7 @@ G1 A100 node) are described in [test-environments.md](test-environments.md); thr
 
 **Status (2026-12-01).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
 `DecayDM` and off-shell `DecayDM_Off_Shell`, and proton bremsstrahlung (`V_decay` with `proton_brem`); sphere,
-cylinder and cuboid detectors; `NCE_electron` and incoherent `NCE_nucleon`; one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
+cylinder and cuboid detectors; `NCE_electron` and `NCE_nucleon` (incoherent and coherent); one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
 - **pi0, `parent_sampler="stock"`** (the default) passes V0, V1 and V2 on CPU (L1) and on an A100 (G1).
 - **pi0, `parent_sampler="envelope"`** is validated on G1 under a pre-declared repeat rule, after failing V2 once
   (see [below](#the-envelope-sampler)).
@@ -37,7 +37,9 @@ cylinder and cuboid detectors; `NCE_electron` and incoherent `NCE_nucleon`; one 
   one V2 statistic ([below](#card-options), 2026-11-30).
 - **NCE_nucleon** (incoherent) passes V1 and V2 against stock on G2 in float64 and float32 at the first attempt;
   float32 against float64 misses one tail statistic ([below](#nce_nucleon), 2026-12-01).
-- **Not validated yet:** coherent `NCE_nucleon`, the other signals, and other models ([list](#not-validated-yet)).
+- **Coherent NCE_nucleon** passes V1 and V2 against stock on G2 in float64 at the first attempt and in float32 after
+  its recoil was rewritten in T ([below](#coherent-nce_nucleon), 2026-12-01).
+- **Not validated yet:** the other signals and other models ([list](#not-validated-yet)).
 - **Event output** (text and HDF5) is tested for format and content ([Unit tests](#unit-tests)); it does not change
   the physics.
 
@@ -693,6 +695,50 @@ unchanged from `v_config.json`; the V2 recoil variables (`E_e`, `theta_e`, ...) 
   neutron, Efmin and Ef_to_N_Theta on an (E, E_f) grid at three masses; and 104 whole table points built with stock's
   own `DoubleExponential_adapt`, `mnbrak` and `golden` (two kinetic windows, two masses), within 1e-9 (CI, 16 tests).
 
+### Coherent NCE_nucleon
+
+`signal_channel NCE_nucleon` with `coherent true` (`Nucleon_Scatter::generate_coherent_cross_sections`): one table
+per material with `dsigmadEdmP_coherent` (Z^2 F(q)^2 times the point-nucleus cross section, the nucleus mass
+(A - Z) m_n + Z m_p), the card's material mass for the final-energy window and the recoil, and stock's cumulative
+material choice by sigma_i n_i. `gpu/validation/v_config_coherent.json` (written by `phase0/make_coherent_cards.py
+--freeze` after a rate probe, before the first comparison): criteria copied unchanged from `v_config.json`. The
+nucleus's kinetic energy window is [1e-5, 0.01] GeV (coherent recoils are small).
+
+| Points | From | Targets |
+|---|---|---|
+| `mb_pi0_coherent` (m_chi 5, 20 MeV), `mb_brem_coherent`, `mb_pi0_coherent_coarse` (0.3 GeV table to 6 GeV) | the `mb` cards | carbon + hydrogen |
+| `he_pi0_coherent_cuboid`, `he_brem_coherent_cuboid` | the `he` cards | carbon + hydrogen |
+| `he_pi0_coherent_argon_cuboid` | `he_pi0_cuboid_m005` | argon only (A 40, Z 18) |
+
+- **Port runs:** 2e9 trials per `mb_pi0` point, 8e7 per other point (`V_SET=coherent`), on G2. **References:** 5e5
+  events per point in 4 or 8 parts and 8 weighted replicas, on C1 (96 runs).
+
+| Configuration | Env | Commit | V1: max \|pull\| / mean pull / chi2 p | V2: KS p / min p / max tail pull | Result |
+|---|---|---|---|---|---|
+| float64 | G2 | `aaa5909` | 1.74 / +0.13 / 0.46 | 0.42 / 0.01 / 1.55 | **pass** |
+| float32, first attempt | G2 | `aaa5909` | 2.15 / +0.36 / 0.23 | 0.05 / 2.4e-181 / 1.50 | **fail**: `E_e` at every point, argon angles NaN |
+| float32 | G2 | `a0c0caa` | 2.15 / +0.36 / 0.23 | 0.57 / 0.035 / 1.56 | **pass** |
+| float32 against float64 | G2 | `a0c0caa` | 1.17 / +0.31 / 0.77 | 0.25 / 0.0046 / 1.56 | **pass** |
+
+- **The float32 first attempt** failed V2 on the recoil energy at all seven points (p down to 2.4e-181), with
+  non-finite angles at the argon point; its rates passed. A coherent recoil has T of 1e-5 to 0.01 GeV on a nucleus of
+  11 to 37 GeV, and float32 lost it three ways: the stored energy M + T resolves ~1e-6 GeV (4e-6 for argon), the
+  sampled E_f next to E keeps T only to ~1e-6 GeV, and sqrt((E + M - E_f)^2 - M^2) cancels (negative for argon:
+  NaN). The per-bin view (`v2_bins.py`) showed carbon's bins one or two float32 steps wide, pulls alternating -8.8,
+  +12.2, -8.3.
+- **The fix** (`a0c0caa`, chosen by the user over refusing float32 for coherent mode): float32 samples in T (window,
+  cross sections, angle (E + M) sqrt(T) / (p sqrt(T + 2M)) and momentum sqrt(T (T + 2M)) without E - E_f); float64
+  keeps stock's forms, so its run was kept. Output and V2 rebuild a nucleon or nucleus energy from its momentum in
+  float64 (`output.recoil_energy`), for the port and for stock's sample (its masses from the recoil line's name):
+  a change to the comparison code made after the failure, which leaves electron sets and the float64 result as
+  they were (the float64 statistics above are identical with it). Only float32 was rerun; the criteria are unchanged.
+- **Per point:** port / stock weighted - 1 within -0.18 % and +0.15 % (float64), -0.23 % and +0.11 % (float32).
+- **V2:** float64 8 of 98 p-values below 0.05 (4.9 expected), none below 0.01; float32 4 and none; float32 against
+  float64 11 and 2.
+- **Secondary:** within its tolerance at every point (stock unweighted within 0.35 % of the port's weighted `se`).
+- **V0:** `CoherentFormFactor` for A = 1, 12, 16, 40, `dsigmadEdmP_coherent` for carbon and hydrogen, and 104 table
+  points built with stock's functions and the card's material masses (CI, 17 tests).
+
 ### V1 and V2 on a V100
 
 The five V sets rerun unchanged (same points, trials and seeds, frozen configs; commit `51d982f`, float64, stock
@@ -857,7 +903,9 @@ request, environment C1 in [test-environments.md](test-environments.md)):
   breaks at 6 and 10 GeV^2); the grid by addition and the stretched interpolation; a table point's maximum and
   integral against dense sampling; events conserve energy and momentum, carry nucleon masses, stay in the kinetic
   window and split proton/neutron by the cross-section share; empty windows drop the DM; text output names the
-  nucleon; coherent mode is refused.
+  nucleon; coherent mode: the form factor (1 at q = 0, falling) and the Z^2 enhancement, the card's masses and A, Z
+  per material, events and the material split, output names; float32's T forms equal stock's E_f forms in float64,
+  and float32 coherent runs (carbon, argon) keep the recoil (finite, in the window, T spectrum as float64's).
 - **Card options** (`test_card_options.py`): offsets read with stoi and added up, a zero offset changes nothing,
   an offset equals the detector moved back by it (pi0 and brem), the vector mesons' offset reaches the meson only, a
   list's positions plus the offset; `max_meson_momentum` caps BMPT, is refused above its kinematic limit and is
@@ -876,5 +924,5 @@ copied into that job's code tree.
 - the envelope sampler with off-shell decays or with `particle_list` (not run), and the brem envelope in float32;
 - off-shell eta decay in V1/V2 (only pi0 has reference points);
 - V2 of the parent histograms for `particle_list` (see [above](#particle_list));
-- coherent `NCE_nucleon` and signal channels other than `NCE_electron` and `NCE_nucleon`, and models other than
+- signal channels other than `NCE_electron` and `NCE_nucleon` (incoherent and coherent), and models other than
   `Dark_Photon`.
