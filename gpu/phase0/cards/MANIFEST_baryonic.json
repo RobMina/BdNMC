@@ -1,0 +1,704 @@
+[
+ {
+  "stem": "ref/mb_pi0_baryonic_m005",
+  "point": "mb_pi0_baryonic_m005",
+  "seed": 2026121801,
+  "samplesize": 500000,
+  "max_trials": 1300000000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m005_p00",
+  "point": "mb_pi0_baryonic_m005",
+  "part": 0,
+  "n_parts": 8,
+  "seed": 2026121802,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m005_p01",
+  "point": "mb_pi0_baryonic_m005",
+  "part": 1,
+  "n_parts": 8,
+  "seed": 2026121803,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m005_p02",
+  "point": "mb_pi0_baryonic_m005",
+  "part": 2,
+  "n_parts": 8,
+  "seed": 2026121804,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m005_p03",
+  "point": "mb_pi0_baryonic_m005",
+  "part": 3,
+  "n_parts": 8,
+  "seed": 2026121805,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m005_p04",
+  "point": "mb_pi0_baryonic_m005",
+  "part": 4,
+  "n_parts": 8,
+  "seed": 2026121806,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m005_p05",
+  "point": "mb_pi0_baryonic_m005",
+  "part": 5,
+  "n_parts": 8,
+  "seed": 2026121807,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m005_p06",
+  "point": "mb_pi0_baryonic_m005",
+  "part": 6,
+  "n_parts": 8,
+  "seed": 2026121808,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m005_p07",
+  "point": "mb_pi0_baryonic_m005",
+  "part": 7,
+  "n_parts": 8,
+  "seed": 2026121809,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m005_r0",
+  "point": "mb_pi0_baryonic_m005",
+  "replica": 0,
+  "seed": 2026121810,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m005_r1",
+  "point": "mb_pi0_baryonic_m005",
+  "replica": 1,
+  "seed": 2026121811,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m005_r2",
+  "point": "mb_pi0_baryonic_m005",
+  "replica": 2,
+  "seed": 2026121812,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m005_r3",
+  "point": "mb_pi0_baryonic_m005",
+  "replica": 3,
+  "seed": 2026121813,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m005_r4",
+  "point": "mb_pi0_baryonic_m005",
+  "replica": 4,
+  "seed": 2026121814,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m005_r5",
+  "point": "mb_pi0_baryonic_m005",
+  "replica": 5,
+  "seed": 2026121815,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m005_r6",
+  "point": "mb_pi0_baryonic_m005",
+  "replica": 6,
+  "seed": 2026121816,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m005_r7",
+  "point": "mb_pi0_baryonic_m005",
+  "replica": 7,
+  "seed": 2026121817,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref/mb_pi0_baryonic_m020",
+  "point": "mb_pi0_baryonic_m020",
+  "seed": 2026121818,
+  "samplesize": 500000,
+  "max_trials": 1300000000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m020_p00",
+  "point": "mb_pi0_baryonic_m020",
+  "part": 0,
+  "n_parts": 8,
+  "seed": 2026121819,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m020_p01",
+  "point": "mb_pi0_baryonic_m020",
+  "part": 1,
+  "n_parts": 8,
+  "seed": 2026121820,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m020_p02",
+  "point": "mb_pi0_baryonic_m020",
+  "part": 2,
+  "n_parts": 8,
+  "seed": 2026121821,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m020_p03",
+  "point": "mb_pi0_baryonic_m020",
+  "part": 3,
+  "n_parts": 8,
+  "seed": 2026121822,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m020_p04",
+  "point": "mb_pi0_baryonic_m020",
+  "part": 4,
+  "n_parts": 8,
+  "seed": 2026121823,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m020_p05",
+  "point": "mb_pi0_baryonic_m020",
+  "part": 5,
+  "n_parts": 8,
+  "seed": 2026121824,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m020_p06",
+  "point": "mb_pi0_baryonic_m020",
+  "part": 6,
+  "n_parts": 8,
+  "seed": 2026121825,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_m020_p07",
+  "point": "mb_pi0_baryonic_m020",
+  "part": 7,
+  "n_parts": 8,
+  "seed": 2026121826,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m020_r0",
+  "point": "mb_pi0_baryonic_m020",
+  "replica": 0,
+  "seed": 2026121827,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m020_r1",
+  "point": "mb_pi0_baryonic_m020",
+  "replica": 1,
+  "seed": 2026121828,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m020_r2",
+  "point": "mb_pi0_baryonic_m020",
+  "replica": 2,
+  "seed": 2026121829,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m020_r3",
+  "point": "mb_pi0_baryonic_m020",
+  "replica": 3,
+  "seed": 2026121830,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m020_r4",
+  "point": "mb_pi0_baryonic_m020",
+  "replica": 4,
+  "seed": 2026121831,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m020_r5",
+  "point": "mb_pi0_baryonic_m020",
+  "replica": 5,
+  "seed": 2026121832,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m020_r6",
+  "point": "mb_pi0_baryonic_m020",
+  "replica": 6,
+  "seed": 2026121833,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_m020_r7",
+  "point": "mb_pi0_baryonic_m020",
+  "replica": 7,
+  "seed": 2026121834,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref/he_pi0_baryonic_cuboid_m005",
+  "point": "he_pi0_baryonic_cuboid_m005",
+  "seed": 2026121835,
+  "samplesize": 500000,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_s/he_pi0_baryonic_cuboid_m005_p00",
+  "point": "he_pi0_baryonic_cuboid_m005",
+  "part": 0,
+  "n_parts": 4,
+  "seed": 2026121836,
+  "samplesize": 125000,
+  "max_trials": 15000000
+ },
+ {
+  "stem": "ref_s/he_pi0_baryonic_cuboid_m005_p01",
+  "point": "he_pi0_baryonic_cuboid_m005",
+  "part": 1,
+  "n_parts": 4,
+  "seed": 2026121837,
+  "samplesize": 125000,
+  "max_trials": 15000000
+ },
+ {
+  "stem": "ref_s/he_pi0_baryonic_cuboid_m005_p02",
+  "point": "he_pi0_baryonic_cuboid_m005",
+  "part": 2,
+  "n_parts": 4,
+  "seed": 2026121838,
+  "samplesize": 125000,
+  "max_trials": 15000000
+ },
+ {
+  "stem": "ref_s/he_pi0_baryonic_cuboid_m005_p03",
+  "point": "he_pi0_baryonic_cuboid_m005",
+  "part": 3,
+  "n_parts": 4,
+  "seed": 2026121839,
+  "samplesize": 125000,
+  "max_trials": 15000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_cuboid_m005_r0",
+  "point": "he_pi0_baryonic_cuboid_m005",
+  "replica": 0,
+  "seed": 2026121840,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_cuboid_m005_r1",
+  "point": "he_pi0_baryonic_cuboid_m005",
+  "replica": 1,
+  "seed": 2026121841,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_cuboid_m005_r2",
+  "point": "he_pi0_baryonic_cuboid_m005",
+  "replica": 2,
+  "seed": 2026121842,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_cuboid_m005_r3",
+  "point": "he_pi0_baryonic_cuboid_m005",
+  "replica": 3,
+  "seed": 2026121843,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_cuboid_m005_r4",
+  "point": "he_pi0_baryonic_cuboid_m005",
+  "replica": 4,
+  "seed": 2026121844,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_cuboid_m005_r5",
+  "point": "he_pi0_baryonic_cuboid_m005",
+  "replica": 5,
+  "seed": 2026121845,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_cuboid_m005_r6",
+  "point": "he_pi0_baryonic_cuboid_m005",
+  "replica": 6,
+  "seed": 2026121846,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_cuboid_m005_r7",
+  "point": "he_pi0_baryonic_cuboid_m005",
+  "replica": 7,
+  "seed": 2026121847,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref/he_brem_baryonic_cuboid_m005",
+  "point": "he_brem_baryonic_cuboid_m005",
+  "seed": 2026121848,
+  "samplesize": 500000,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_s/he_brem_baryonic_cuboid_m005_p00",
+  "point": "he_brem_baryonic_cuboid_m005",
+  "part": 0,
+  "n_parts": 4,
+  "seed": 2026121849,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_brem_baryonic_cuboid_m005_p01",
+  "point": "he_brem_baryonic_cuboid_m005",
+  "part": 1,
+  "n_parts": 4,
+  "seed": 2026121850,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_brem_baryonic_cuboid_m005_p02",
+  "point": "he_brem_baryonic_cuboid_m005",
+  "part": 2,
+  "n_parts": 4,
+  "seed": 2026121851,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_brem_baryonic_cuboid_m005_p03",
+  "point": "he_brem_baryonic_cuboid_m005",
+  "part": 3,
+  "n_parts": 4,
+  "seed": 2026121852,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_w/he_brem_baryonic_cuboid_m005_r0",
+  "point": "he_brem_baryonic_cuboid_m005",
+  "replica": 0,
+  "seed": 2026121853,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_brem_baryonic_cuboid_m005_r1",
+  "point": "he_brem_baryonic_cuboid_m005",
+  "replica": 1,
+  "seed": 2026121854,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_brem_baryonic_cuboid_m005_r2",
+  "point": "he_brem_baryonic_cuboid_m005",
+  "replica": 2,
+  "seed": 2026121855,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_brem_baryonic_cuboid_m005_r3",
+  "point": "he_brem_baryonic_cuboid_m005",
+  "replica": 3,
+  "seed": 2026121856,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_brem_baryonic_cuboid_m005_r4",
+  "point": "he_brem_baryonic_cuboid_m005",
+  "replica": 4,
+  "seed": 2026121857,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_brem_baryonic_cuboid_m005_r5",
+  "point": "he_brem_baryonic_cuboid_m005",
+  "replica": 5,
+  "seed": 2026121858,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_brem_baryonic_cuboid_m005_r6",
+  "point": "he_brem_baryonic_cuboid_m005",
+  "replica": 6,
+  "seed": 2026121859,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_brem_baryonic_cuboid_m005_r7",
+  "point": "he_brem_baryonic_cuboid_m005",
+  "replica": 7,
+  "seed": 2026121860,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref/mb_pi0_baryonic_coherent_m005",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "seed": 2026121861,
+  "samplesize": 500000,
+  "max_trials": 1300000000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_coherent_m005_p00",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "part": 0,
+  "n_parts": 8,
+  "seed": 2026121862,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_coherent_m005_p01",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "part": 1,
+  "n_parts": 8,
+  "seed": 2026121863,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_coherent_m005_p02",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "part": 2,
+  "n_parts": 8,
+  "seed": 2026121864,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_coherent_m005_p03",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "part": 3,
+  "n_parts": 8,
+  "seed": 2026121865,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_coherent_m005_p04",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "part": 4,
+  "n_parts": 8,
+  "seed": 2026121866,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_coherent_m005_p05",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "part": 5,
+  "n_parts": 8,
+  "seed": 2026121867,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_coherent_m005_p06",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "part": 6,
+  "n_parts": 8,
+  "seed": 2026121868,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_s/mb_pi0_baryonic_coherent_m005_p07",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "part": 7,
+  "n_parts": 8,
+  "seed": 2026121869,
+  "samplesize": 62500,
+  "max_trials": 162500000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_coherent_m005_r0",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "replica": 0,
+  "seed": 2026121870,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_coherent_m005_r1",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "replica": 1,
+  "seed": 2026121871,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_coherent_m005_r2",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "replica": 2,
+  "seed": 2026121872,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_coherent_m005_r3",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "replica": 3,
+  "seed": 2026121873,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_coherent_m005_r4",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "replica": 4,
+  "seed": 2026121874,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_coherent_m005_r5",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "replica": 5,
+  "seed": 2026121875,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_coherent_m005_r6",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "replica": 6,
+  "seed": 2026121876,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_pi0_baryonic_coherent_m005_r7",
+  "point": "mb_pi0_baryonic_coherent_m005",
+  "replica": 7,
+  "seed": 2026121877,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref/he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "point": "he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "seed": 2026121878,
+  "samplesize": 500000,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_s/he_pi0_baryonic_coherent_argon_cuboid_m005_p00",
+  "point": "he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "part": 0,
+  "n_parts": 4,
+  "seed": 2026121879,
+  "samplesize": 125000,
+  "max_trials": 15000000
+ },
+ {
+  "stem": "ref_s/he_pi0_baryonic_coherent_argon_cuboid_m005_p01",
+  "point": "he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "part": 1,
+  "n_parts": 4,
+  "seed": 2026121880,
+  "samplesize": 125000,
+  "max_trials": 15000000
+ },
+ {
+  "stem": "ref_s/he_pi0_baryonic_coherent_argon_cuboid_m005_p02",
+  "point": "he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "part": 2,
+  "n_parts": 4,
+  "seed": 2026121881,
+  "samplesize": 125000,
+  "max_trials": 15000000
+ },
+ {
+  "stem": "ref_s/he_pi0_baryonic_coherent_argon_cuboid_m005_p03",
+  "point": "he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "part": 3,
+  "n_parts": 4,
+  "seed": 2026121882,
+  "samplesize": 125000,
+  "max_trials": 15000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_coherent_argon_cuboid_m005_r0",
+  "point": "he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "replica": 0,
+  "seed": 2026121883,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_coherent_argon_cuboid_m005_r1",
+  "point": "he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "replica": 1,
+  "seed": 2026121884,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_coherent_argon_cuboid_m005_r2",
+  "point": "he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "replica": 2,
+  "seed": 2026121885,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_coherent_argon_cuboid_m005_r3",
+  "point": "he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "replica": 3,
+  "seed": 2026121886,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_coherent_argon_cuboid_m005_r4",
+  "point": "he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "replica": 4,
+  "seed": 2026121887,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_coherent_argon_cuboid_m005_r5",
+  "point": "he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "replica": 5,
+  "seed": 2026121888,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_coherent_argon_cuboid_m005_r6",
+  "point": "he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "replica": 6,
+  "seed": 2026121889,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_pi0_baryonic_coherent_argon_cuboid_m005_r7",
+  "point": "he_pi0_baryonic_coherent_argon_cuboid_m005",
+  "replica": 7,
+  "seed": 2026121890,
+  "max_trials": 10000000
+ }
+]
