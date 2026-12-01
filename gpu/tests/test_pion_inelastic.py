@@ -191,3 +191,31 @@ def test_rows_just_above_threshold_finish(tmp_path):
     hi = np.array([pin.er_max(float(e), M, m) for e, m in zip(E, mN)])
     assert ((ER >= lo * (1 - 1e-12)) & (ER <= hi * (1 + 1e-12))).all()
     assert (np.asarray(species)[:48] % 2 == 0).any()  # some of the near-threshold rows struck a proton
+
+
+def test_delta_energy_follows_stocks_law(tmp_path):
+    # the port proposes on [ER_min, er_support_max] with several proposals per round; stock proposes on the whole
+    # window [ER_min, ER_max] one at a time: the same law, min(max(dsigma, 0), bar) on the window
+    from scipy import stats
+    path = _card(tmp_path, REF / "he_pi0_cuboid_m005.dat", signal_channel="Pion_Inelastic", max_dm_energy=80)
+    sc = pipeline.setup(parse_card(path))[1]
+    E0, n = 60.0, 8192
+    assert pin.er_support_max(MASS_PROTON, FF) < pin.er_max(E0, M, MASS_PROTON)  # the support is cut here
+    x_cut = pin.er_support_max(MASS_PROTON, FF)
+    assert pin.dsigma(E0, x_cut * (1 + 1e-9), M, MV, ALD, KAP, MASS_PROTON, FF, 2 / 3) == 0.0
+    assert pin.dsigma(E0, x_cut * (1 - 1e-3), M, MV, ALD, KAP, MASS_PROTON, FF, 2 / 3) != 0.0
+    E = np.full(n, E0)
+    dm = jnp.asarray(np.stack([E, 0 * E, 0 * E, np.sqrt(E ** 2 - M ** 2)], axis=-1))
+    keys = [jax.random.fold_in(jax.random.key(11), i) for i in range(5)]
+    _, _, d4, _, species, _, done = pin.recoil(sc, *keys, dm, jnp.ones(n, bool))
+    assert np.asarray(done).all()
+    for row, mN in ((0, MASS_PROTON), (1, MASS_NEUTRON)):
+        ER = np.asarray(d4)[np.asarray(species) == row, 0]
+        lo, hi = pin.er_min(E0, M, mN), pin.er_max(E0, M, mN)
+        x = np.linspace(lo, hi, 2_000_001)
+        f = np.asarray(pin.dsigma(jnp.full(x.shape, E0), jnp.asarray(x), M, MV, ALD, KAP, mN, FF_DEV, sc.branch))
+        bar = max(f[0], float(pin.interpolate(sc, sc.mx, jnp.asarray([E0]), jnp.asarray([row]))[0]))
+        dens = np.minimum(np.maximum(f, 0), bar)
+        cdf = np.r_[0, np.cumsum((dens[1:] + dens[:-1]) / 2 * np.diff(x))]
+        cdf /= cdf[-1]
+        assert stats.kstest(ER, lambda v: np.interp(v, x, cdf)).pvalue > 1e-3

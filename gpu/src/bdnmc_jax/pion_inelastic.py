@@ -283,6 +283,13 @@ def _p2(E, m):
 # STAGE2_PROPOSALS proposals per round for up to STAGE2_MAX_ROUNDS rounds (4e7 proposals per row); its keys are
 # fold_in(key, STAGE2_KEY + round), apart from the first stage's rounds
 STAGE2_ROWS, STAGE2_PROPOSALS, STAGE2_MAX_ROUNDS, STAGE2_KEY = 64, 4096, 10_000, 1 << 24
+PROPOSALS = 8  # the first stage's proposals per row and round
+
+
+def er_support_max(mN, ff):
+    """The highest ER where dsigma can be nonzero: G_M is 0 above the file's last Q^2, Q^2 = 2 m_N ER - m_N^2 -
+    M_Delta^2; with a 1e-12 margin, so that rounding at the edge cannot cut the support."""
+    return (ff.q2_max + mN * mN + MDELTA ** 2) / (2 * mN) * (1 + 1e-12)
 
 
 def recoil(sc, key, key_choice, key_phi, key_charge, key_decay, dm, live, max_rounds=10_000):
@@ -290,7 +297,12 @@ def recoil(sc, key, key_choice, key_phi, key_charge, key_decay, dm, live, max_ro
     candidate DM. Returns (pion, Recoil_DM, Delta, nucleon four-momenta, species (SPECIES), passes the cuts,
     done). Only `live` rows (prob > 0) are sampled; `done` is False only for a row whose rejection loop ran out of
     rounds and the second stage's (STAGE2_*). Random numbers: the nucleon choice, (ER, accept) pairs, phi, the
-    pion charge, the decay angles, each from its own key."""
+    pion charge, the decay angles, each from its own key.
+
+    Stock draws ER uniform on [ER_min, ER_max] and accepts with dsigma / bar until one is accepted (no limit). The
+    port draws on [ER_min, min(ER_max, er_support_max)] (above it dsigma is exactly 0, so stock never accepts there:
+    the same law) and PROPOSALS per row and round, taking the first accepted (the same independent proposals and
+    test); at 120 GeV this lifts the acceptance per proposal from ~4e-4 to a few 1e-3."""
     from . import decay, rng
     from .kinematics import phi, rotate_y, rotate_z, theta
     E = dm[:, 0]
@@ -309,11 +321,19 @@ def recoil(sc, key, key_choice, key_phi, key_charge, key_decay, dm, live, max_ro
         _, done, r = st
         return jnp.any(~done) & (r < max_rounds)
 
+    top = jnp.minimum(hi, er_support_max(mN, sc.ff))
+
+    def propose(r, rows, P, lo_, top_, E_, mN_, bar_):
+        u = jax.random.uniform(jax.random.fold_in(key, r), (rows, P, 2), dtype=rng.FLOAT)
+        x = lo_[:, None] + (top_ - lo_)[:, None] * u[..., 0]
+        f = dsigma(E_[:, None], x, sc.m_dm, sc.m_v, sc.alpha_d, sc.kappa, mN_[:, None], sc.ff, sc.branch)
+        acc = f / bar_[:, None] > u[..., 1]
+        return jnp.take_along_axis(x, jnp.argmax(acc, axis=1)[:, None], 1)[:, 0], acc.any(axis=1)
+
     def body(st):
         xe, done, r = st
-        u = jax.random.uniform(jax.random.fold_in(key, r), (k, 2), dtype=rng.FLOAT)
-        x = lo + (hi - lo) * u[:, 0]
-        acc = ~done & (dsig(x) / bar > u[:, 1])
+        x, any_acc = propose(r, k, PROPOSALS, lo, top, E, mN, bar)
+        acc = ~done & any_acc
         return jnp.where(acc, x, xe), done | acc, r + 1
 
     xe, done, _ = jax.lax.while_loop(cond, body, (jnp.where(scattered, lo, MDELTA + 1.0), ~scattered, 0))
@@ -323,7 +343,7 @@ def recoil(sc, key, key_choice, key_phi, key_charge, key_decay, dm, live, max_ro
     # loop, at a cost that does not scale with the block's other rows
     slots = jnp.nonzero(~done, size=STAGE2_ROWS, fill_value=k)[0]
     sv = jnp.minimum(slots, k - 1)
-    s_lo, s_hi, s_E, s_mN, s_bar = lo[sv], hi[sv], E[sv], mN[sv], bar[sv]
+    s_lo, s_top, s_E, s_mN, s_bar = lo[sv], top[sv], E[sv], mN[sv], bar[sv]
 
     def cond2(st):
         _, d2, r = st
@@ -331,14 +351,9 @@ def recoil(sc, key, key_choice, key_phi, key_charge, key_decay, dm, live, max_ro
 
     def body2(st):
         x2, d2, r = st
-        u = jax.random.uniform(jax.random.fold_in(key, STAGE2_KEY + r), (STAGE2_ROWS, STAGE2_PROPOSALS, 2),
-                               dtype=rng.FLOAT)
-        x = s_lo[:, None] + (s_hi - s_lo)[:, None] * u[..., 0]
-        f = dsigma(s_E[:, None], x, sc.m_dm, sc.m_v, sc.alpha_d, sc.kappa, s_mN[:, None], sc.ff, sc.branch)
-        acc = f / s_bar[:, None] > u[..., 1]
-        first = jnp.argmax(acc, axis=1)
-        hit = ~d2 & acc.any(axis=1)
-        return jnp.where(hit, jnp.take_along_axis(x, first[:, None], 1)[:, 0], x2), d2 | hit, r + 1
+        x, any_acc = propose(STAGE2_KEY + r, STAGE2_ROWS, STAGE2_PROPOSALS, s_lo, s_top, s_E, s_mN, s_bar)
+        hit = ~d2 & any_acc
+        return jnp.where(hit, x, x2), d2 | hit, r + 1
 
     live2 = slots < k
     x2, d2, _ = jax.lax.while_loop(cond2, body2, (xe[sv], ~live2 | done[sv], 0))
