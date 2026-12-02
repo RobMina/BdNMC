@@ -81,10 +81,19 @@ jax.tree_util.register_dataclass(PseudoscalarElectron, data_fields=[f.name for f
                                  meta_fields=[])
 
 
+def _is_f32(x):
+    return getattr(x, "dtype", None) == jnp.float32
+
+
 def e2f_from_theta(cos_t, E1, m1, m2):
-    """Kinematics.cpp E2f_from_Theta (passed as cos theta): the target's total energy at recoil angle theta."""
+    """Kinematics.cpp E2f_from_Theta (passed as cos theta): the target's total energy at recoil angle theta. In
+    float32 the denominator (E1 + m2)^2 - (E1^2 - m1^2) cos^2 is written as (E1 + m2)^2 sin^2 + (2 E1 m2 + m2^2 +
+    m1^2) cos^2: stock's form cancels at cos ~ 1 (E2fMax), ~1 % off at E1 ~ 100 GeV in float32."""
     c2 = cos_t * cos_t
-    return m2 * ((E1 - m1) * (E1 + m1) * c2 + (E1 + m2) ** 2) / ((E1 + m2) ** 2 + (-E1 * E1 + m1 * m1) * c2)
+    num = m2 * ((E1 - m1) * (E1 + m1) * c2 + (E1 + m2) ** 2)
+    if _is_f32(E1):
+        return num / ((E1 + m2) ** 2 * (1 - c2) + (2 * E1 * m2 + m2 * m2 + m1 * m1) * c2)
+    return num / ((E1 + m2) ** 2 + (-E1 * E1 + m1 * m1) * c2)
 
 
 def e2f_max(E1, m1, m2):
@@ -96,11 +105,15 @@ def e2f_min(E1, m1, m2):
 
 
 def theta_from_e2f(E2f, E1, m1, m2):
-    """Theta_from_E2f: the target's lab angle (float32 clips the argument at 1, as electron.theta_ee)."""
+    """Theta_from_E2f: the target's lab angle, acos of cos theta = sqrt((E2f - m2) / (E2f + m2)) (E1 + m2) /
+    sqrt(E1^2 - m1^2). In float32 that acos of a number near 1 loses the small angles of energetic electrons (100 %
+    off near the window top), so the angle is atan2(sin, cos) with sin^2 = (2 E1 m2 + m2^2 + m1^2) (E2fMax - E2f) /
+    ((E2f + m2) (E1^2 - m1^2)) (the same algebra, no cancellation; E2f above E2fMax by rounding gives 0)."""
     m = math if isinstance(E2f, float) else jnp
     x = m.sqrt((E2f - m2) / (E2f + m2)) * (E1 + m2) / m.sqrt(E1 * E1 - m1 * m1)
     if m is jnp and x.dtype == jnp.float32:
-        x = jnp.minimum(x, 1.0)
+        s2 = (2 * E1 * m2 + m2 * m2 + m1 * m1) * (e2f_max(E1, m1, m2) - E2f) / ((E2f + m2) * (E1 - m1) * (E1 + m1))
+        return jnp.arctan2(jnp.sqrt(jnp.maximum(s2, 0.0)), x)
     return m.acos(x) if m is math else jnp.arccos(x)
 
 
@@ -118,13 +131,30 @@ def sigma_Ef(Ei, Ef, mchi, ma, g_chi, g_e):
         / (64. * (Ei ** 2 - mchi ** 2) * me ** 2 * pi)
 
 
+def _sinh_minus_x(u):
+    """sinh(u) - u without the cancellation at small u (series below |u| = 2, to ~1e-10)."""
+    u2 = u * u
+    series = u * u2 / 6
+    acc = 1.0
+    for k in (8, 7, 6, 5, 4, 3, 2):
+        acc = 1.0 + u2 / ((2 * k) * (2 * k + 1)) * acc
+    return jnp.where(jnp.abs(u) < 2, series * acc, jnp.sinh(u) - u)
+
+
 def _sigma_difference(Ei, hi, lo, mchi, ma, g_chi, g_e):
-    """sigma_Ef(hi) - sigma_Ef(lo) without the cancelling difference (float32): with x = m_a^2 + 2 (E_f - m_e) m_e
-    and d = 2 m_e (hi - lo), the terms differ by -d, -m_a^4 d / (x_hi x_lo) and 2 m_a^2 log1p(d / x_lo)."""
-    x_hi, x_lo = ma ** 2 + 2 * (hi - me) * me, ma ** 2 + 2 * (lo - me) * me
-    d = 2 * me * (hi - lo)
-    return -((g_chi * g_e) ** 2 * (-d - ma ** 4 * d / (x_hi * x_lo) + 2 * ma ** 2 * jnp.log1p(d / x_lo))) \
-        / (64. * (Ei ** 2 - mchi ** 2) * me ** 2 * pi)
+    """sigma_Ef(hi) - sigma_Ef(lo) for float32. With y = 2 m_e (E_f - m_e) and a = m_a^2 it is (g_chi g_e)^2 / (64
+    (Ei^2 - m_chi^2) m_e^2 pi) x the integral of (y / (y + a))^2 dy, which stock's antiderivative gives as a sum of
+    terms that cancel to third order when y << a (a heavy mediator: 7 % off in float32) and to first order for narrow
+    windows. With t = log1p(y / a) the integrand is 2 a (cosh t - 1) dt, and with m, delta the mean and difference of
+    the endpoints' t the integral is 2 a [4 sinh^2(m / 2) sinh(delta / 2) + 2 (sinh(delta / 2) - delta / 2)]: two
+    terms of one sign (that of delta; an empty window gives a negative value, as stock's)."""
+    a = ma * ma
+    y_hi, y_lo = 2 * me * (hi - me), 2 * me * (lo - me)
+    t_hi, t_lo = jnp.log1p(y_hi / a), jnp.log1p(y_lo / a)
+    delta = jnp.log1p((y_hi - y_lo) / (y_lo + a))
+    half = 0.5 * (t_hi + t_lo)
+    integral = 2 * a * (4 * jnp.sinh(0.5 * half) ** 2 * jnp.sinh(0.5 * delta) + 2 * _sinh_minus_x(0.5 * delta))
+    return (g_chi * g_e) ** 2 * integral / (64. * (Ei ** 2 - mchi ** 2) * me ** 2 * pi)
 
 
 def scat_max(sc, E):
