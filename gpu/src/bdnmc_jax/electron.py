@@ -11,6 +11,7 @@ import math
 import jax
 import jax.numpy as jnp
 
+from . import dfloat
 from .constants import MASS_ELECTRON as Me, alphaEM, convGeV2cm2, convmcm, pi
 
 COS_HALF_PI = math.cos(pi / 2.0)  # EeTMin uses cos(Pi/2.0) = 6.1e-17, not 0
@@ -91,9 +92,25 @@ def _F2_difference(hi, lo, E, m, mv):
     return -(a * (-d / (x_hi * x_lo)) + (2 * E * Me + m * m) * jnp.log1p(d / x_lo)) / (Me * Me * (E - m) * (E + m))
 
 
+def _numerator_df(Ee, E, m):
+    """2 E Me (E - Ee + Me) + m^2 (Me - Ee) in double-float (dfloat) for float32 runs. Near the window top its two
+    terms, each ~E m^2, cancel to ~E Me^2, so float32's rounding of them is amplified by ~m^2 / Me^2 (1e-3 at
+    m = 45 MeV; stock's order already takes E - Ee exactly, and no rewrite avoids it). Me is carried as a pair; E,
+    Ee and m are the float32 values the run has."""
+    zero = jnp.zeros_like(Ee)
+    me = tuple(c.astype(Ee.dtype) for c in dfloat.const(Me))
+    t1 = dfloat.mul(dfloat.mul((2 * E + zero, zero), me), dfloat.add(dfloat.two_sum(E + zero, -Ee), me))
+    t2 = dfloat.mul(dfloat.two_prod(m + zero, m + zero), dfloat.add(me, (-Ee, zero)))
+    return dfloat.value(dfloat.add(t1, t2))
+
+
 def dsigma_dEe(Ee, E, m, mv, kappa, alpha_d):
     d = 2 * Me * (Ee - Me) + mv * mv
-    return (4 * pi * kappa * kappa * alphaEM * alpha_d * (2 * E * Me * (-Ee + E + Me) + m * m * (Me - Ee))
+    if getattr(Ee, "dtype", None) == jnp.float32:
+        num = _numerator_df(Ee, E, m)
+    else:
+        num = 2 * E * Me * (-Ee + E + Me) + m * m * (Me - Ee)
+    return (4 * pi * kappa * kappa * alphaEM * alpha_d * num
             / (E - m) / (E + m) / (d * d))
 
 
