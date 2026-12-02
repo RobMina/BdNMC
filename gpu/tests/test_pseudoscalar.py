@@ -143,34 +143,3 @@ def test_text_output(tmp_path):
     # the parent is the Pseudoscalar line, as the port's `parent` (the mediator) for a brem channel
     assert np.all(back["parent"][:, 0] > 0)
 
-
-@pytest.mark.parametrize("ma, mchi, emin, emax", [(1.0, 0.005, 0.035, 120.0), (0.1, 0.02, 0.035, 120.0),
-                                                  (0.1, 0.005, 0.5, 5.0)])
-def test_float32_terms(tmp_path, ma, mchi, emin, emax):
-    # E2fMax, sigma_tot and the electron's angle in float32 (own process) against float64: stock's forms are 1 %
-    # (E2fMax at 100 GeV), 7 % (sigma_tot, heavy mediator) and 100 % (the angle near the window top) off in float32
-    import os
-    import subprocess
-    import sys
-    script = ROOT / "validation" / "ps_float32_terms.py"
-    t = {}
-    for prec in ("float32", "float64"):
-        out = tmp_path / f"{prec}.npz"
-        subprocess.run([sys.executable, str(script), "--ma", str(ma), "--mchi", str(mchi), "--emin", str(emin),
-                        "--emax", str(emax), "--dump", str(out)], check=True,
-                       env={**os.environ, "BDNMC_JAX_PRECISION": prec})
-        t[prec] = dict(np.load(out))
-    assert t["float32"]["E2fMax"].dtype == np.float32 and t["float64"]["E2fMax"].dtype == np.float64
-    for k, tol in (("E2fMax", 1e-6), ("sigma_tot", 2e-5), ("theta(0.999 top)", 1e-4), ("theta(1/4)", 1e-5)):
-        a, b = t["float32"][k].astype(float), t["float64"][k]
-        ok = np.isfinite(b) & (b > 0)
-        # the sigma_tot and quarter-window angle bounds leave out near-empty windows (hi - lo below 1 % of lo, DM
-        # just above threshold), where float32's resolution of hi - lo (and of E2fMax - E_f) is the limit (7e-5 at
-        # hi - lo = 6.5e-4 lo)
-        if k in ("sigma_tot", "theta(1/4)"):
-            E = np.geomspace(0.5, 110.0, len(b))
-            sc = ps.PseudoscalarElectron(mchi, ma, 1.0, 1e-3, emin, emax)
-            hi, lo = np.asarray(ps.scat_max(sc, jnp.asarray(E))), np.asarray(ps.scat_min(sc, jnp.asarray(E)))
-            ok &= hi - lo > 0.01 * lo
-        assert ok.sum() > 100
-        assert np.abs(a[ok] / b[ok] - 1).max() < tol, k

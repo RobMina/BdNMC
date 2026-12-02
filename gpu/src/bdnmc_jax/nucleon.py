@@ -150,7 +150,7 @@ def ef_to_n_theta(En, Ef, mdm, m):
     """Ef_to_N_Theta: the nucleon's angle to the incoming DM."""
     x = (En * (En + m - Ef) - m * Ef) / jnp.sqrt(En * En - mdm * mdm) / jnp.sqrt((En + m - Ef) ** 2 - m * m)
     if x.dtype == jnp.float32:
-        x = jnp.clip(x, -1.0, 1.0)  # as theta_ee: float32 rounding at the window's ends; float64 is left as stock
+        x = jnp.clip(x, -1.0, 1.0)  # float32 rounding at the window's ends; float64 is left as stock
     return jnp.arccos(x)
 
 

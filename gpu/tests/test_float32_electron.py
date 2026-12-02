@@ -1,0 +1,46 @@
+"""Float32 DM-electron kinematics and cross sections (electron.py for Dark_Photon, pseudoscalar.py for
+Pseudoscalar_Mediator) against float64, each in its own process (validation/float32_electron_terms.py). Stock's forms
+are up to 1 % (E_e max at 100 GeV), 7 % (the pseudoscalar sigma_tot, heavy mediator) and 100 % (the electron's angle
+near the window top) off in float32."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "validation" / "float32_electron_terms.py"
+sys.path.insert(0, str(ROOT / "validation"))
+from float32_electron_terms import window  # noqa: E402
+
+TOL = {"E2fMax": 1e-6, "sigma_tot": 2e-5, "theta(0.999 top)": 1e-4, "theta(1/4)": 1e-5}
+
+
+@pytest.mark.parametrize("model, mmed, mchi, emin, emax", [
+    ("pseudoscalar", 1.0, 0.005, 0.035, 120.0), ("pseudoscalar", 0.1, 0.02, 0.035, 120.0),
+    ("pseudoscalar", 0.1, 0.005, 0.5, 5.0),
+    ("dark_photon", 0.015, 0.005, 0.035, 120.0), ("dark_photon", 0.06, 0.02, 0.035, 120.0),
+    ("dark_photon", 0.015, 0.005, 0.5, 5.0)])
+def test_float32_terms(tmp_path, model, mmed, mchi, emin, emax):
+    t = {}
+    for prec in ("float32", "float64"):
+        out = tmp_path / f"{prec}.npz"
+        subprocess.run([sys.executable, str(SCRIPT), "--model", model, "--ma", str(mmed), "--mchi", str(mchi),
+                        "--emin", str(emin), "--emax", str(emax), "--dump", str(out)], check=True,
+                       env={**os.environ, "BDNMC_JAX_PRECISION": prec})
+        t[prec] = dict(np.load(out))
+    assert t["float32"]["E2fMax"].dtype == np.float32 and t["float64"]["E2fMax"].dtype == np.float64
+    E = np.geomspace(0.5, 110.0, len(t["float64"]["E2fMax"]))  # the script's grid
+    hi, lo = window(E, model, mchi, mmed, emin, emax)
+    for k, tol in TOL.items():
+        a, b = t["float32"][k].astype(float), t["float64"][k]
+        ok = np.isfinite(b) & (b > 0)
+        # the sigma_tot and quarter-window angle bounds leave out near-empty windows (hi - lo below 1 % of lo, DM
+        # just above threshold), where float32's resolution of hi - lo (and of E_e max - E_e) is the limit (7e-5 at
+        # hi - lo = 6.5e-4 lo)
+        if k in ("sigma_tot", "theta(1/4)"):
+            ok &= hi - lo > 0.01 * lo
+        assert ok.sum() > 100
+        assert np.abs(a[ok] / b[ok] - 1).max() < tol, k

@@ -34,9 +34,13 @@ jax.tree_util.register_dataclass(ElectronScatter, data_fields=[f.name for f in f
 
 
 def ee_theta(E, cos_t, m):
-    """EeTheta: electron energy for scattering angle theta (passed as cos theta)."""
+    """EeTheta: electron energy for scattering angle theta (passed as cos theta). In float32 the denominator (E +
+    Me)^2 - (E^2 - m^2) cos^2 is written as (E + Me)^2 sin^2 + (2 E Me + Me^2 + m^2) cos^2: stock's form cancels at
+    cos ~ 1 (EeTMax), up to ~1e-3 off in float32 (precision_v0.py)."""
     c2 = cos_t * cos_t
     num = Me * ((E + Me) * (E + Me) + (E * E - m * m) * c2)
+    if getattr(E, "dtype", None) == jnp.float32:
+        return num / ((E + Me) * (E + Me) * (1 - c2) + (2 * E * Me + Me * Me + m * m) * c2)
     den = (E + Me) * (E + Me) - (E * E - m * m) * c2
     return num / den
 
@@ -50,13 +54,16 @@ def ee_tmin(E, m):
 
 
 def theta_ee(Ee, E, m):
-    """ThetaEe: electron lab angle for recoil energy Ee."""
+    """ThetaEe: electron lab angle for recoil energy Ee, acos of cos theta = sqrt((Ee - Me) / (Ee + Me)) (E + Me) /
+    sqrt(E^2 - m^2). float64 is stock's acos, not clipped: an argument above 1 (Ee above EeTMax by rounding) is rare
+    there, stock writes NaN, and the pipeline fails on it. In float32 that acos of a number near 1 loses the small
+    angles of energetic electrons (2 % off, precision_v0.py) and rounding takes the argument above 1 often enough to
+    fail most runs, so the angle is atan2(sin, cos) with sin^2 = (2 E Me + Me^2 + m^2) (EeTMax - Ee) / ((Ee + Me)
+    (E^2 - m^2)) (the same algebra, no cancellation); Ee above EeTMax by rounding gives the endpoint angle 0."""
     x = jnp.sqrt((Ee - Me) / (Ee + Me)) * (E + Me) / jnp.sqrt(E * E - m * m)
     if x.dtype == jnp.float32:
-        # The argument is at most 1 (Ee <= EeTMax), but float32 rounding near the endpoint takes it above 1 often
-        # enough to fail most runs; clipped, those events get the endpoint angle 0 exactly. float64 is not clipped:
-        # there, as in stock (which writes NaN), it is rare, and the pipeline fails on it.
-        x = jnp.minimum(x, 1.0)
+        s2 = (2 * E * Me + Me * Me + m * m) * (ee_tmax(E, m) - Ee) / ((Ee + Me) * (E - m) * (E + m))
+        return jnp.arctan2(jnp.sqrt(jnp.maximum(s2, 0.0)), x)
     return jnp.arccos(x)
 
 
