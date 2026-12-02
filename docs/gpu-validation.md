@@ -7,7 +7,7 @@ G1 A100 node) are described in [test-environments.md](test-environments.md); thr
 **Status (2026-12-01).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
 `DecayDM` and off-shell `DecayDM_Off_Shell`, and proton bremsstrahlung (`V_decay` with `proton_brem`); sphere,
 cylinder and cuboid detectors; `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent), and `Pion_Inelastic` (with its
-charged and Delta_to_Gamma variants); one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
+charged and Delta_to_Gamma variants), and `Inelastic_Nucleon_Scattering` (rate only); one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
 - **pi0, `parent_sampler="stock"`** (the default) passes V0, V1 and V2 on CPU (L1) and on an A100 (G1).
 - **pi0, `parent_sampler="envelope"`** is validated on G1 under a pre-declared repeat rule, after failing V2 once
   (see [below](#the-envelope-sampler)).
@@ -45,6 +45,10 @@ charged and Delta_to_Gamma variants); one or several production channels per car
   comparison, as its production integral does not converge ([below](#nce_nucleon_baryonic), 2026-12-01).
 - **Pion_Inelastic** (Delta production; `Pion_Inelastic_Charged`, `Inelastic_Delta_to_Gamma`) passes V1 and V2 against
   stock on G2 in float64 and float32, and float32 against float64, at the first attempt ([below](#pion_inelastic),
+  2026-12-01).
+- **Inelastic_Nucleon_Scattering** (tabulated cross sections, no final state; and its baryonic version) passes V1
+  against stock on G2 in float64 and float32 at the first attempt, on synthetic tables; there are no stock events, so
+  no V2. Stock's unweighted rate is up to 9 % high from its running pMax ([below](#inelastic_nucleon_scattering),
   2026-12-01).
 - **Not validated yet:** the other signals and other models ([list](#not-validated-yet)).
 - **Event output** (text and HDF5) is tested for format and content ([Unit tests](#unit-tests)); it does not change
@@ -840,6 +844,55 @@ copied unchanged from `v_config.json`; the V2 recoil variables are the pion's.
 - **V0:** the Delta's energy limits and angle, G_M, dsigma/dER on proton and neutron at both branchings (1144
   values), the threshold E_min, and the interpolated tables against stock's `Linear_Interpolation` (CI).
 
+### Inelastic_Nucleon_Scattering
+
+`signal_channel Inelastic_Nucleon_Scattering` and `Inelastic_Nucleon_Scattering_Baryonic` (stock
+`src/Inelastic_Nucleon_Scatter.cpp`): per-energy proton and neutron cross sections read from the card's
+`scatter_dist_filename` (femtobarn, made at the epsilon and alpha_D in the file's first two numbers), scaled to the
+card's couplings ((kappa / epsilon_file)^2 alpha_D / alpha_D_file, baryonic (alpha_D / alpha_D_file)^2), interpolated
+by `Linear_Interpolation` (values spread evenly between the first and the last energy: a file with uneven energies is
+stretched) and turned into the probability L (sigma_p n_p + sigma_n n_n). No final state is simulated, and stock
+refuses `output_mode comprehensive` for these channels: there are no stock events, so **V2 does not apply** and the
+comparison is the rate (V1, and the secondary). `gpu/validation/v_config_inelnuc.json` (written by
+`phase0/make_inelastic_nucleon_cards.py --freeze` after a rate probe, before the first comparison): V1 copied
+unchanged from `v_config.json`, V2 null; `compare_v.py` and `compare_precision.py` skip V2 for a null V2.
+
+- **Tables:** stock ships none, so `phase0/make_inelastic_tables.py` writes two synthetic ones (a smooth made-up
+  shape at epsilon 1e-3, alpha_D 0.5): energies every 0.5 GeV from 0.5 to 150 GeV, and 60 log-spaced energies over
+  the same range (stretched by stock's interpolation: at 8.9 GeV its rate is 0.4 % of the even table's). Port and
+  stock read the same file; what is validated is how they read, scale and interpolate it, not any physical cross
+  section.
+
+| Points | From | Table |
+|---|---|---|
+| `mb_pi0_inelnuc` (m_chi 5, 20 MeV) | the `mb` cards (Sanford-Wang, sphere) | even |
+| `he_pi0_inelnuc_cuboid`, `he_brem_inelnuc_cuboid` | the `he` cards (bmpt, brem; cuboid) | even |
+| `he_pi0_inelnuc_baryonic_cuboid` | `he_pi0_cuboid_m005` | even, `Inelastic_Nucleon_Scattering_Baryonic` |
+| `mb_pi0_inelnuc_uneven` | `mb_pi0_m005` | log-spaced |
+
+- **Port runs:** 2e9 trials per `mb` point, 8e7 per `he` point (`V_SET=inelnuc`), on G2. **References:** 1e5 events
+  per point in 4 to 32 parts (no V2, so fewer than the 5e5 of the other sets) and 8 weighted replicas, on C1 (108
+  runs).
+
+| Configuration | Env | Commit | V1: max \|pull\| / mean pull / chi2 p | V2 | Result |
+|---|---|---|---|---|---|
+| float64 | G2 | `9015094` | 1.49 / +0.59 / 0.44 | n/a | **pass** |
+| float32 | G2 | `9015094` | 1.50 / +0.42 / 0.75 | n/a | **pass** |
+| float32 against float64 | G2 | `9015094` | 1.56 / -0.23 / 0.47 | n/a | **pass** |
+
+- **At the first attempt,** both precisions.
+- **Per point:** port / stock weighted - 1 within -0.13 % and +0.26 % (float64), -0.07 % and +0.26 % (float32).
+- **Secondary outside its tolerance at 5 of 6 points:** stock's unweighted rate is 2.2 % to 3.3 % above its own
+  weighted rate at the even-table pi0 points and 9.0 % at the log-spaced one; at the brem point it agrees (+0.2 %).
+  This is stock's running pMax: an unweighted stock run accepts DM against the largest probability seen so far,
+  starting from a 1000-event burn-in, so until pMax reaches its final value too many DM are accepted and the rate,
+  computed with the final pMax, comes out high. Here the burn-in ends far below the final pMax (on average over the
+  parts: 0.61 of it at the log-spaced point, 0.77 to 0.88 at the even-table pi0 points, 0.997 at brem), and the
+  excess follows it. The port's own unweighted rate (a fixed pMax from pass 1) agrees with its weighted rate within
+  0.12 % at every point. The secondary is reported, not a pass criterion.
+- **V0:** the tables read, scaled and interpolated by stock's `Inelastic_Nucleon_Scatter` for both channels and both
+  tables, inside and outside their energy range (CI).
+
 ### V1 and V2 on a V100
 
 The five V sets rerun unchanged (same points, trials and seeds, frozen configs; commit `51d982f`, float64, stock
@@ -1016,6 +1069,9 @@ request, environment C1 in [test-environments.md](test-environments.md)):
   and its decay, keep the pion cuts and split proton/neutron and pion charge as stock; the text reads back through
   the stock-event parser and HEPEVT writes nucleon and pion; rows just above threshold finish; the sampled Delta
   energy follows stock's law (KS); a float32 run keeps four-momentum and the pion spectrum.
+- **Inelastic_Nucleon_Scattering** (`test_inelastic_nucleon.py`): the table's scaling (both channels) and stock's
+  even spacing of an uneven table; the probability and the energy range; missing table and key; every DM with prob > 0
+  scatters, with stock's probability; text and HEPEVT output refuse.
 - **Card options** (`test_card_options.py`): offsets read with stoi and added up, a zero offset changes nothing,
   an offset equals the detector moved back by it (pi0 and brem), the vector mesons' offset reaches the meson only, a
   list's positions plus the offset; `max_meson_momentum` caps BMPT, is refused above its kinematic limit and is
@@ -1035,5 +1091,6 @@ copied into that job's code tree.
 - off-shell eta decay in V1/V2 (only pi0 has reference points);
 - V2 of the parent histograms for `particle_list` (see [above](#particle_list));
 - signal channels other than `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent) and
-  `Pion_Inelastic` (and its variants), and models other than
+  `Pion_Inelastic` (and its variants), `Inelastic_Nucleon_Scattering` (rate only: stock writes no events), and
+  models other than
   `Dark_Photon`.
