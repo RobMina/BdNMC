@@ -82,14 +82,25 @@ def sigma2(E, m, mv, kappa, alpha_d, emax, emin):
     return jnp.where(emax < emin, 0.0, s)
 
 
+def _r_minus_log1p(r):
+    """r - log1p(r) without the cancellation at small |r| (series below |r| = 0.5, to ~1e-9)."""
+    acc = 0.0
+    for k in range(22, -1, -1):
+        acc = (-1) ** k / (k + 2) + r * acc
+    return jnp.where(jnp.abs(r) < 0.5, r * r * acc, r - jnp.log1p(r))
+
+
 def _F2_difference(hi, lo, E, m, mv):
-    """F2(hi) - F2(lo) for float32 without subtracting the two large F2 values: with x = 2 Me (Ee - Me) + mv^2, the
-    1/x terms differ by -2 Me (hi - lo) / (x_hi x_lo) and the logs by log1p(2 Me (hi - lo) / x_lo). Stock's
-    difference cancels to ~100 % error in float32 at narrow windows."""
+    """F2(hi) - F2(lo) for float32. Stock's is a (1/x_lo - 1/x_hi) - B log(x_hi / x_lo) with x = 2 Me (Ee - Me) +
+    mv^2, a = 4 E^2 Me^2 + 2 E Me mv^2 + mv^2 m^2, B = A = 2 E Me + m^2, over Me^2 (E^2 - m^2): subtracting the two
+    large F2 values cancels at narrow windows, and the two terms cancel when dsigma's numerator is small across the
+    window (heavy DM at low E: 9e-5 off at m = 45 MeV, E = 0.5 GeV). With r = (x_hi - x_lo) / x_lo and a / A = X0,
+    the x of dsigma's zero, it is A [r (X0 - x_hi) / x_hi + (r - log1p r)], two terms of one sign (that of r), and
+    A (X0 - x_hi) = 2 Me num(hi), dsigma's numerator at hi in double-float (_numerator_df)."""
     x_hi, x_lo = 2 * Me * (hi - Me) + mv * mv, 2 * Me * (lo - Me) + mv * mv
-    a = 4 * E * E * Me * Me + 2 * E * Me * mv * mv + mv * mv * m * m
-    d = 2 * Me * (hi - lo)
-    return -(a * (-d / (x_hi * x_lo)) + (2 * E * Me + m * m) * jnp.log1p(d / x_lo)) / (Me * Me * (E - m) * (E + m))
+    r = 2 * Me * (hi - lo) / x_lo
+    A = 2 * E * Me + m * m
+    return (2 * Me * _numerator_df(hi, E, m) * r / x_hi + A * _r_minus_log1p(r)) / (Me * Me * (E - m) * (E + m))
 
 
 def _numerator_df(Ee, E, m):
