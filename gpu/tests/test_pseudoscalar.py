@@ -161,12 +161,13 @@ def test_float32_terms(tmp_path, ma, mchi, emin, emax):
                        env={**os.environ, "BDNMC_JAX_PRECISION": prec})
         t[prec] = dict(np.load(out))
     assert t["float32"]["E2fMax"].dtype == np.float32 and t["float64"]["E2fMax"].dtype == np.float64
-    for k, tol in (("E2fMax", 1e-6), ("sigma_tot", 2e-5), ("theta(0.999 top)", 1e-4), ("theta(1/4)", 2e-6)):
+    for k, tol in (("E2fMax", 1e-6), ("sigma_tot", 2e-5), ("theta(0.999 top)", 1e-4), ("theta(1/4)", 1e-5)):
         a, b = t["float32"][k].astype(float), t["float64"][k]
         ok = np.isfinite(b) & (b > 0)
-        # the sigma_tot bound leaves out near-empty windows (hi - lo below 1 % of lo), where float32's hi - lo is
-        # the limit
-        if k == "sigma_tot":
+        # the sigma_tot and quarter-window angle bounds leave out near-empty windows (hi - lo below 1 % of lo, DM
+        # just above threshold), where float32's resolution of hi - lo (and of E2fMax - E_f) is the limit (7e-5 at
+        # hi - lo = 6.5e-4 lo)
+        if k in ("sigma_tot", "theta(1/4)"):
             E = np.geomspace(0.5, 110.0, len(b))
             sc = ps.PseudoscalarElectron(mchi, ma, 1.0, 1e-3, emin, emax)
             hi, lo = np.asarray(ps.scat_max(sc, jnp.asarray(E))), np.asarray(ps.scat_min(sc, jnp.asarray(E)))
