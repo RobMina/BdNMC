@@ -30,6 +30,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
 #include <string>
 
 static void ray(int k, double scale, double &px, double &py, double &pz) {
@@ -318,5 +320,33 @@ int main() {
                     std::printf("pion_gm %.17g %.17g\n", q2, pin.GM(q2));
                 }
         }
+    // Inelastic_Nucleon_Scatter: the scatter_dist_filename table read, scaled to the card's couplings and
+    // interpolated, for both channels and the even and log-spaced tables of phase0/make_inelastic_tables.py
+    // (directory BDNMC_V0_PARAMS, default ../gpu/phase0/cards/params from the stock source root)
+    {
+        const char *dir = std::getenv("BDNMC_V0_PARAMS");
+        std::string base = dir ? dir : "../gpu/phase0/cards/params";
+        int t = 0;
+        for (const char *name : {"inelastic_nucleon_even.dat", "inelastic_nucleon_uneven.dat"}) {
+            std::string path = base + "/" + name;
+            if (!std::ifstream(path).good()) {  // stock throws on a missing file
+                std::fprintf(stderr, "v0_dump: %s not found, its inel_xs entries skipped\n", path.c_str());
+                t++;
+                continue;
+            }
+            for (int b = 0; b < 2; b++) {
+                Inelastic_Nucleon_Scatter ins(0.005, mv, alD, kap,
+                                              b ? "Inelastic_Nucleon_Scattering_Baryonic" : "Inelastic_Nucleon_Scattering",
+                                              path);
+                for (int i = 0; i <= 60; i++) {
+                    double E = 0.3 + 152.0 * i / 60.0;
+                    std::printf("inel_xs %d %d %.17g %.17g %.17g %.17g %.17g\n", t, b, E,
+                                ins.scatter_dist->Interpolate(E), ins.scatter_dist_n->Interpolate(E), ins.E_min,
+                                ins.E_max);
+                }
+            }
+            t++;
+        }
+    }
     return 0;
 }

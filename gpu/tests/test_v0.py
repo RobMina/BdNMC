@@ -359,3 +359,22 @@ def test_pion_inelastic(dump):
         tab = [np.r_[v, 0.0] for v in (sig[0], sig[1], smax[0], smax[1])]
         got = np.array([[pin._interp_host(E, e0, 8.9, res, y) for y in tab] for E in rows[:, 2]])
         np.testing.assert_allclose(got, rows[:, 3:], rtol=1e-9, atol=0)
+
+
+def test_inelastic_nucleon(dump):
+    if "inel_xs" not in dump:
+        pytest.skip("v0_dump.txt predates the Inelastic_Nucleon_Scatter entries (rebuild the harness)")
+    from bdnmc_jax import inelastic_nucleon as inel
+    params = Path(__file__).resolve().parents[1] / "phase0" / "cards" / "params"
+    names = ("inelastic_nucleon_even.dat", "inelastic_nucleon_uneven.dat")
+    for t, b, E, xp, xn, e_min, e_max in dump["inel_xs"]:
+        eps_f, ald_f, Et, sp, sn = inel.read_table(params / names[int(t)])
+        chan = inel.CHANNELS[int(b)]
+        f = inel.scale(chan, KAP, ALD, eps_f, ald_f) * inel.FEMTOBARN * 100.0 ** 2
+        assert (Et[0], Et[-1]) == (e_min, e_max)
+        res = (Et[-1] - Et[0]) / (len(Et) - 1)
+        for y, ref in ((sp, xp), (sn, xn)):
+            sc = inel.InelasticNucleon(Et[0], Et[-1], res, jnp.asarray(np.stack([np.r_[y * f, 0.0]] * 2)),
+                                       jnp.ones(2))
+            got = float(inel.interpolate(sc, 0, jnp.asarray(E)))
+            assert got == pytest.approx(ref, rel=1e-12, abs=0)

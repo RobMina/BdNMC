@@ -186,11 +186,21 @@ def _model_report(card, fmt):
     return " ".join(fmt % v for v in (card.mass_v, card.mass_dm, card.epsilon, card.alpha_d))
 
 
+NO_EVENTS = ("Inelastic_Nucleon_Scattering", "Inelastic_Nucleon_Scattering_Baryonic")  # no final state simulated
+
+
+def _refuse_events(card):
+    if card.signal_channel in NO_EVENTS:
+        raise ValueError(f"{card.signal_channel} simulates no final state: stock allows summary output only (use "
+                         "write_hdf5 for the accepted DM, their weights and vertices)")
+
+
 def write_text(res, path, summary_path=None, run=None):
     """Write the accepted events in stock's comprehensive format to `path`; append stock's summary lines to
     `summary_path` if given. Returns the number of events written."""
     res = collect(res)
     card = cardmod.parse_card(res["card"])
+    _refuse_events(card)
     run = run or card.keymap.get("run") or str(int(time.time()))
     chans = _channels(res)
     parents = [PARENT[ch["production_channel"]] for ch in chans]
@@ -328,6 +338,7 @@ def write_hepevt(res, path, origin=(0.0, 0.0, 0.0), rotation=None, length_unit="
         raise ValueError("write_hepevt writes unweighted events: HEPEVT carries no event weight")
     res = collect(res)
     card = cardmod.parse_card(res["card"])
+    _refuse_events(card)
     c = res["candidates"]
     rows, event = accepted_events(res)
     targets = _targets(res) if "target" in c else None

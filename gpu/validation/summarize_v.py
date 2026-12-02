@@ -20,10 +20,13 @@ def main():
         if "V1" not in d:
             continue  # not a compare_v / compare_precision result
         v1, v2 = d["V1"], d["V2"]
-        print(f"{f.name:28s} V1 {'pass' if v1['pass'] else 'FAIL'} max|pull| {v1['max_abs_pull']:.2f} mean "
-              f"{v1['mean_pull']:+.2f} chi2 p {v1['chi2_p']:.2f} | V2 {'pass' if v2['pass'] else 'FAIL'} KS p "
-              f"{v2['ks_uniform_p']:.2f} min p {v2['min_p']:.2g} max|tail pull| {v2['max_abs_tail_pull']:.2f} "
-              f"failed closed {v2['n_failed_closed']}")
+        head = (f"{f.name:28s} V1 {'pass' if v1['pass'] else 'FAIL'} max|pull| {v1['max_abs_pull']:.2f} mean "
+                f"{v1['mean_pull']:+.2f} chi2 p {v1['chi2_p']:.2f} | ")
+        if v2.get("applicable", True) is False:
+            print(head + "V2 n/a (" + v2.get("note", "") + ")")
+        else:
+            print(head + f"V2 {'pass' if v2['pass'] else 'FAIL'} KS p {v2['ks_uniform_p']:.2f} min p {v2['min_p']:.2g} "
+                  f"max|tail pull| {v2['max_abs_tail_pull']:.2f} failed closed {v2['n_failed_closed']}")
         ps = [h["p"] for p in d["points"].values() for h in p["V2"].values() if "p" in h]
         print(f"{'':28s} V2 p-values: {len(ps)}, {sum(x < 0.05 for x in ps)} below 0.05 ({0.05 * len(ps):.1f} "
               f"expected), {sum(x < 0.01 for x in ps)} below 0.01 ({0.01 * len(ps):.1f})")
@@ -31,7 +34,7 @@ def main():
             continue
         for stem, p in d["points"].items():
             pull = p.get("pull_main", p.get("pull_se_weighted"))
-            min_p = min((h.get("p", 0.0) for h in p["V2"].values()), default=None)
+            min_p = min((h.get("p", 0.0) for h in p["V2"].values()), default=float("nan"))
             extra = ""
             if "rel_diff_se_weighted" in p:
                 extra = (f" se_w f32/f64-1 {p['rel_diff_se_weighted']:+.2e}"

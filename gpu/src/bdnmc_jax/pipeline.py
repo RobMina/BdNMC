@@ -25,7 +25,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from . import (branching, brem, card as cardmod, decay, detector, electron, nucleon, offshell, output, parents, particle_list,
-               pion_inelastic,
+               inelastic_nucleon, pion_inelastic,
                rng)
 from . import PRECISION
 from .constants import MASS_ELECTRON as Me, MASS_PION_NEUTRAL, MASS_ETA, momega, mphi, mrho, pi, speed_of_light
@@ -119,13 +119,16 @@ def _detector_and_signal(card, parent_sampler):
         raise ValueError(f"parent_sampler {parent_sampler!r} not in {PARENT_SAMPLERS}")
     if card.model not in ("Dark_Photon", "Dark_Photon_DM"):
         raise NotImplementedError(f"model {card.model}")
-    if card.signal_channel not in ("NCE_electron", "NCE_nucleon", "NCE_nucleon_baryonic", *pion_inelastic.VARIANTS):
+    if card.signal_channel not in ("NCE_electron", "NCE_nucleon", "NCE_nucleon_baryonic", *pion_inelastic.VARIANTS,
+                                   *inelastic_nucleon.CHANNELS):
         raise NotImplementedError(f"signal channel {card.signal_channel}")
     det = detector.from_card(card)
     if card.signal_channel in ("NCE_nucleon", "NCE_nucleon_baryonic"):
         return det, _nucleon_signal(card)
     if card.signal_channel in pion_inelastic.VARIANTS:
         return det, _nucleon_signal(card, pion_inelastic.build)
+    if card.signal_channel in inelastic_nucleon.CHANNELS:
+        return det, _nucleon_signal(card, inelastic_nucleon.build)
     sc = electron.ElectronScatter(card.mass_dm, card.mass_v, card.epsilon, card.alpha_d,
                                   card.min_scatter_energy, card.max_scatter_energy,
                                   card.min_scatter_angle, card.max_scatter_angle)
@@ -142,7 +145,8 @@ def _nucleon_signal(card, build=nucleon.build):
            card.min_scatter_angle, card.max_scatter_angle, card.get("dm_energy_resolution", 0.1),
            card.get("max_dm_energy", card.beam_energy),
            tuple((m.proton_number, m.neutron_number, m.number_density, m.mass) for m in card.materials),
-           card.keymap.get("coherent") == "true", card.signal_channel, PRECISION)
+           card.keymap.get("coherent") == "true", card.signal_channel, card.keymap.get("scatter_dist_filename"),
+           PRECISION)
     if key not in _NUCLEON_CACHE:
         _NUCLEON_CACHE[key] = build(card)
     return _NUCLEON_CACHE[key]
@@ -367,7 +371,10 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
         hit = hit & jnp.concatenate([jnp.ones(n, bool), ~(L[:n] > 0)])
     is_nucleon = isinstance(sc, nucleon.NucleonScatter)
     is_pion = isinstance(sc, pion_inelastic.PionInelastic)
-    if is_nucleon:
+    is_inel = isinstance(sc, inelastic_nucleon.InelasticNucleon)
+    if is_inel:
+        prob = jnp.where(hit, inelastic_nucleon.scatter_probability(sc, dm[:, 0], L), 0.0)
+    elif is_nucleon:
         prob = jnp.where(hit, nucleon.scatter_probability(sc, dm[:, 0], L), 0.0)
     elif is_pion:
         prob = jnp.where(hit, pion_inelastic.scatter_probability(sc, dm[:, 0], L), 0.0)
@@ -382,7 +389,13 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
     live = prob[safe] > 0
     corigin = None if dm_origin is None else origin2[safe]
     target = pion_rows = None
-    if is_pion:
+    if is_inel:
+        # no final state (stock inserts an empty nucleon and allows summary output only): every DM with prob > 0
+        # scatters; `electron` and `recoil_dm` are zero
+        e4 = r4 = jnp.zeros_like(cdm)
+        ang_ok, recoil_done = live, jnp.ones(live.shape, bool)
+        vtx = _vertex(cdm, u_pos, ct_in, ct_out, corigin)
+    elif is_pion:
         # the pion (the particle the cuts act on) goes in the `electron` field; the Delta, the nucleon and the
         # species (pion_inelastic.SPECIES) in their own fields
         e4, r4, d4, n4, species, ang_ok, recoil_done = pion_inelastic.recoil(

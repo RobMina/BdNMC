@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "validation"))
 from bdnmc_jax import output, pipeline, shards  # noqa: E402
-from compare_v import port_v1, port_v2_sample, v2_tests, variables  # noqa: E402
+from compare_v import NOTE, port_v1, port_v2_sample, v2_tests, variables  # noqa: E402
 
 
 def load(d, stem):
@@ -61,17 +61,20 @@ def main():
         a, b = port_v1(r64), port_v1(r32)
         pull = (b["se_weighted"] - a["se_weighted"]) / math.hypot(a["sigma_weighted"], b["sigma_weighted"])
         pulls.append(pull)
-        vs = accepted_sample(r64)
-        vp, w = port_v2_sample(r32)
-        hist, tl = v2_tests(vs, vp, w, v2c)
-        for name, h in hist.items():
-            if "fail" in h:
-                fails.append(f"{stem} {name}: {h['fail']}")
-            else:
-                pvals.append(h["p"])
-        tails += [t["pull"] for t in tl.values()]
-        clipped = {"float64": float((vs["theta_e"] == 0).mean()),
-                   "float32": float((vp["theta_e"] == 0).mean())}  # electron.theta_ee clips float32 to angle 0
+        if v2c is None:  # V2 not applicable (no recoil kinematics for this signal)
+            hist, tl, clipped = {}, {}, {"float64": 0.0, "float32": 0.0}
+        else:
+            vs = accepted_sample(r64)
+            vp, w = port_v2_sample(r32)
+            hist, tl = v2_tests(vs, vp, w, v2c)
+            for name, h in hist.items():
+                if "fail" in h:
+                    fails.append(f"{stem} {name}: {h['fail']}")
+                else:
+                    pvals.append(h["p"])
+            tails += [t["pull"] for t in tl.values()]
+            clipped = {"float64": float((vs["theta_e"] == 0).mean()),
+                       "float32": float((vp["theta_e"] == 0).mean())}  # electron.theta_ee clips float32 to angle 0
         out["points"][stem] = {"float64": a, "float32": b, "float32_dtypes": dtypes, "pull_se_weighted": pull,
                                "fraction_theta_e_zero": clipped,
                                "rel_diff_se_weighted": b["se_weighted"] / a["se_weighted"] - 1,
@@ -81,7 +84,7 @@ def main():
                                "V2": hist, "tails": tl}
         print(f"{stem}: se_w f64 {a['se_weighted']:.6g} ± {a['sigma_weighted']:.2g}, f32 {b['se_weighted']:.6g} ± "
               f"{b['sigma_weighted']:.2g}, pull {pull:+.2f}; theta_e = 0: {clipped['float32']:.2e}; pMax {b['pmax'] / a['pmax'] - 1:+.2e}; min V2 p "
-              f"{min((h.get('p', 0) for h in hist.values())):.3g}; prob dtype {dtypes['prob']}")
+              f"{min((h.get('p', 0) for h in hist.values()), default=float('nan')):.3g}; prob dtype {dtypes['prob']}")
     n = len(pulls)
     chi2 = sum(p * p for p in pulls)
     v1 = {"max_abs_pull": max(abs(p) for p in pulls), "mean_pull": statistics.fmean(pulls), "chi2": chi2, "ndf": n,
@@ -89,11 +92,14 @@ def main():
     v1["pass"] = bool(v1["max_abs_pull"] <= v1c["max_abs_pull_per_point"]
                       and abs(v1["mean_pull"]) * math.sqrt(n) <= v1c["max_abs_mean_pull_times_sqrt_n"]
                       and v1["chi2_p"] >= v1c["min_chi2_p_value_over_points"])
-    ks = stats.kstest(pvals, "uniform").pvalue if pvals else 0.0
-    v2 = {"n_tests": len(pvals), "n_failed_closed": len(fails), "failed_closed": fails, "ks_uniform_p": float(ks),
-          "min_p": float(min(pvals)) if pvals else None, "max_abs_tail_pull": max(abs(t) for t in tails)}
-    v2["pass"] = bool(not fails and ks > v2c["pass_ks_uniform_p_min"] and v2["min_p"] > v2c["pass_min_single_p"]
-                      and v2["max_abs_tail_pull"] <= v2c["tails"]["max_abs_pull"])
+    if v2c is None:
+        v2 = {"applicable": False, "pass": None, "note": NOTE}
+    else:
+        ks = stats.kstest(pvals, "uniform").pvalue if pvals else 0.0
+        v2 = {"n_tests": len(pvals), "n_failed_closed": len(fails), "failed_closed": fails, "ks_uniform_p": float(ks),
+              "min_p": float(min(pvals)) if pvals else None, "max_abs_tail_pull": max(abs(t) for t in tails)}
+        v2["pass"] = bool(not fails and ks > v2c["pass_ks_uniform_p_min"] and v2["min_p"] > v2c["pass_min_single_p"]
+                          and v2["max_abs_tail_pull"] <= v2c["tails"]["max_abs_pull"])
     out |= {"V1": v1, "V2": v2}
     if args.json:
         args.json.write_text(json.dumps(out, indent=1, default=lambda o: o.item()))

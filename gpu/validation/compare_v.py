@@ -29,6 +29,7 @@ from bdnmc_jax import card as cardmod, output, pipeline, rng, shards  # noqa: E4
 from bdnmc_jax.constants import MASS_NEUTRON, MASS_PROTON  # noqa: E402
 
 CONFIG = ROOT / "validation" / "v_config.json"
+NOTE = 'V2 not applicable: the frozen config\'s "V2" is null (a signal whose stock run writes no events)'
 # stock run directories (globs relative to gpu/, {stem} = point); a config's "stock_runs" overrides them and may give
 # "unweighted_parts" (base -> number of split parts, phase0/make_split_ref_cards.py) and "weighted_replicas"
 DEFAULT_RUNS = {"unweighted": "phase0/out/ref/{stem}/O2", "weighted": "phase0/out/ref_w/{stem}_r*/O2"}
@@ -224,6 +225,11 @@ def main():
                  "secondary_ok": abs(p1["se_weighted"] - su) <= max(0.01 * su, 2 * math.hypot(p1["sigma_weighted"], su_sig)),
                  "port_unweighted_vs_stock_weighted_pull":
                      (p1["se_unweighted"] - sw) / math.hypot(p1["sigma_unweighted"], sw_sig)}
+        if v2c is None:  # V2 not applicable (stock writes no events for this signal): V1 and the secondary only
+            out["points"][stem] = point | {"V2": {}, "tails": {}}
+            print(f"{stem}: port se_w {p1['se_weighted']:.5g} ± {p1['sigma_weighted']:.2g}, stock se_w {sw:.5g} ± "
+                  f"{sw_sig:.2g}, pull {pull:+.2f}; no V2")
+            continue
         xs_all = np.load(args.stock_dir / f"{stem}.npz")
         vs = variables(xs_all["electron"], xs_all["dm"], xs_all["parent"], xs_all["vertex"],
                        stock_target_masses(xs_all, ROOT / "phase0" / "cards" / "ref" / f"{stem}.dat"))
@@ -246,11 +252,14 @@ def main():
     v1["pass"] = bool(v1["max_abs_pull"] <= v1c["max_abs_pull_per_point"]
                   and abs(v1["mean_pull"]) * math.sqrt(n) <= v1c["max_abs_mean_pull_times_sqrt_n"]
                   and v1["chi2_p"] >= v1c["min_chi2_p_value_over_points"])
-    ks = stats.kstest(pvals, "uniform").pvalue if pvals else 0.0
-    v2 = {"n_tests": len(pvals), "n_failed_closed": len(fails), "failed_closed": fails, "ks_uniform_p": float(ks),
-          "min_p": float(min(pvals)) if pvals else None, "max_abs_tail_pull": max(abs(t) for t in tails)}
-    v2["pass"] = bool(not fails and ks > v2c["pass_ks_uniform_p_min"] and v2["min_p"] > v2c["pass_min_single_p"]
-                  and v2["max_abs_tail_pull"] <= v2c["tails"]["max_abs_pull"])
+    if v2c is None:
+        v2 = {"applicable": False, "pass": None, "note": NOTE}
+    else:
+        ks = stats.kstest(pvals, "uniform").pvalue if pvals else 0.0
+        v2 = {"n_tests": len(pvals), "n_failed_closed": len(fails), "failed_closed": fails, "ks_uniform_p": float(ks),
+              "min_p": float(min(pvals)) if pvals else None, "max_abs_tail_pull": max(abs(t) for t in tails)}
+        v2["pass"] = bool(not fails and ks > v2c["pass_ks_uniform_p_min"] and v2["min_p"] > v2c["pass_min_single_p"]
+                      and v2["max_abs_tail_pull"] <= v2c["tails"]["max_abs_pull"])
     out |= {"V1": v1, "V2": v2}
     args.json.write_text(json.dumps(out, indent=1, default=lambda o: o.item()))  # numpy scalars
     print(json.dumps({"V1": v1, "V2": {k: v for k, v in v2.items() if k != "failed_closed"}}, indent=1))
