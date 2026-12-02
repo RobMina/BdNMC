@@ -1,7 +1,8 @@
 """Write small stock smoke cards for the models other than Dark_Photon (Pseudoscalar_Mediator, Dark_Scalar,
 Inelastic_Dark_Matter, Axion_Dark_Photon): one card per model and main channel, to see which run in stock bf45d75
 and what they write before any of them is ported. Each starts from a validated Dark_Photon card (detector, beam,
-materials) with the model block and channels replaced; 1e3 events, at most 2e6 trials, comprehensive output.
+materials) with the model block and channels replaced (a production_distribution is required: stock throws on
+the default); 1e3 events, at most 2e6 trials, comprehensive output.
 Cards in cards/smoke/<name>.dat. The couplings are illustrative, not a physics point.
 Usage: make_model_smoke_cards.py
 """
@@ -17,10 +18,10 @@ SMOKE = {
     "ps_brem": ("he_brem_cuboid_m005", ["model Pseudoscalar_Mediator", "dark_mediator_mass 0.1",
                                          "dark_matter_mass 0.005", "g_chi 1", "g_quark 1e-3",
                                          "g_pseudoscalar_electron 1e-3"],
-                ["production_channel Proton_Bremsstrahlung"] + BREM, "NCE_electron"),
+                ["production_channel Proton_Bremsstrahlung", "production_distribution proton_beam"] + BREM, "NCE_electron"),
     "scalar_brem": ("he_brem_cuboid_m005", ["model Dark_Scalar", "dark_scalar_mass 0.3", "epsilon_l 1e-4",
                                              "epsilon_q 1e-4"],
-                    ["production_channel proton_brem"] + BREM, "Scalar_Signal_Decay"),
+                    ["production_channel proton_brem", "production_distribution proton_beam"] + BREM, "Scalar_Signal_Decay"),
     "idm_pi0_electron": ("he_pi0_cuboid_m005", ["model Inelastic_Dark_Matter", "dark_photon_mass 0.1",
                                                  "dark_matter_1_mass 0.005", "dark_matter_2_mass 0.008",
                                                  "epsilon 1e-3", "alpha_D 0.1"],
