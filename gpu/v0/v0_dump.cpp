@@ -27,7 +27,6 @@
 #include "DMgenerator.h"
 #include "Distribution.h"
 #include "Kinematics.h"
-#include "V_decay_gen.h"
 #define private public
 #define protected public
 #include "Scatter.h"
