@@ -19,6 +19,9 @@ Proton_Brem::Proton_Brem(double Beam_E, std::function<double(double, double)> sp
     dsig = splitting_function;
     Beam_Energy=Beam_E;
     V_decay = V_dec;
+    //sigmapp's scale, otherwise set only by set_fit_parameters, which nothing calls for Proton_Brem: uninitialized,
+    //the production rate is NaN and sample_momentum never accepts.
+    sppM = pow(2*MASS_PROTON+Mpp,2);
 
     calc_V_prod_rate();
 }
