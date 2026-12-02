@@ -20,6 +20,8 @@
 # comparison: its pi0 branching integral does not converge, and its cards are replaced.
 # V_SET=pioninel the seven Pion_Inelastic points (v_config_pioninel.json: Pion_Inelastic, Pion_Inelastic_Charged,
 # Inelastic_Delta_to_Gamma), 2e9 (mb pi0) and 8e7 (the others).
+# V_SET=pseudoscalar the six Pseudoscalar_Mediator points (v_config_pseudoscalar.json; stock from the stock-sppm-fix
+# build), 8e8 (mb) and 8e7 (he).
 # V_SET=inelnuc the six Inelastic_Nucleon_Scattering points (v_config_inelnuc.json; V1 only: stock writes no events),
 # 2e9 (mb pi0) and 8e7 (the others).
 set -o pipefail
@@ -78,6 +80,9 @@ case ${V_SET:-pi0} in
     inelnuc) specs="mb_pi0_inelnuc_m005:2000000000 mb_pi0_inelnuc_m020:2000000000
                     he_pi0_inelnuc_cuboid_m005:80000000 he_brem_inelnuc_cuboid_m005:80000000
                     he_pi0_inelnuc_baryonic_cuboid_m005:80000000 mb_pi0_inelnuc_uneven_m005:2000000000" ;;
+    pseudoscalar) specs="he_ps_brem_cuboid_m005:80000000 he_ps_brem_cuboid_m020:80000000 mb_ps_brem_m005:800000000
+                         he_ps_brem_window_cuboid_m005:80000000 he_ps_brem_cut_cuboid_m005:80000000
+                         he_ps_brem_heavy_cuboid_m100:80000000" ;;
     *) echo "unknown V_SET ${V_SET}"; exit 2 ;;
 esac
 for spec in $specs; do
