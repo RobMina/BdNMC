@@ -38,12 +38,22 @@ POINTS = {
     "he_pi0_inelnuc_baryonic_cuboid_m005": ("he_pi0_cuboid_m005", IB, None),
     "mb_pi0_inelnuc_uneven_m005": ("mb_pi0_m005", IU, None),
 }
-# per point: unweighted (samplesize, max_trials, parts) and weighted (total trials, replicas); SIZED is False until
-# the port's rates (validation/channel_rates.py on these cards) have set them, and --freeze refuses before
-SIZED = False
+# per point: unweighted (samplesize, max_trials, parts) and weighted (total trials, replicas). Sized from the port's
+# rates (validation/channel_rates.py on these cards, 2026-12-01, accepted per trial: he_brem 0.0825, he_pi0 (both
+# channels) 0.0117, mb_pi0 2.4e-4 (5 and 20 MeV), mb_pi0 uneven 8.9e-5) and stock's 5 (mb) and 26 (he) us per trial
+# on a UVA core. No V2, so 1e5 events per point (the secondary's statistics ~0.3 %, within its 1 % tolerance),
+# max_trials about 3x the need, parts of ~10 min and each part's max_trials far below stock's int limit (2^31; the
+# unsplit uneven reference card's 3.4e9 would wrap, and only its parts are run).
+SIZED = True
 HE_W, MB_W = (80_000_000, 8), (480_000_000, 8)
-SIZES = {p: {"unweighted": (500_000, 1_000_000_000 if p.startswith("mb_") else 60_000_000, 8 if p.startswith("mb_") else 4),
-             "weighted": MB_W if p.startswith("mb_") else HE_W} for p in POINTS}
+SIZES = {
+    "mb_pi0_inelnuc_m005": {"unweighted": (100_000, 1_250_000_000, 8), "weighted": MB_W},
+    "mb_pi0_inelnuc_m020": {"unweighted": (100_000, 1_250_000_000, 8), "weighted": MB_W},
+    "he_pi0_inelnuc_cuboid_m005": {"unweighted": (100_000, 26_000_000, 4), "weighted": HE_W},
+    "he_brem_inelnuc_cuboid_m005": {"unweighted": (100_000, 4_000_000, 4), "weighted": HE_W},
+    "he_pi0_inelnuc_baryonic_cuboid_m005": {"unweighted": (100_000, 26_000_000, 4), "weighted": HE_W},
+    "mb_pi0_inelnuc_uneven_m005": {"unweighted": (100_000, 3_400_000_000, 32), "weighted": MB_W},
+}
 PORT_TRIALS = {p: 2_000_000_000 if p.startswith("mb_pi0") else 80_000_000 for p in POINTS}
 SEED0 = 2026122200  # above the Pion_Inelastic cards (last 2026122139)
 V_CONFIG = HERE.parent / "validation" / "v_config_inelnuc.json"

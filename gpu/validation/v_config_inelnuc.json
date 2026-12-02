@@ -1,0 +1,43 @@
+{
+ "_comment": "V1 for Inelastic_Nucleon_Scattering and its baryonic version (tabulated cross sections from scatter_dist_filename, synthetic tables from make_inelastic_tables.py; kinetic-mixing production) on validated production cards: pi0 Sanford-Wang and bmpt, proton brem, two masses, an even and a log-spaced table. V2 is null: stock simulates no final state and writes no events for these channels (summary output only), so the rates (V1 and the secondary) are compared. V1 copied unchanged from v_config.json (sha256 7058b254...); only the points and stock runs differ. Stock references on UVA standard nodes with the container build, unweighted split into parts (make_inelastic_nucleon_cards.py), 8 weighted replicas per point. Frozen before the first Inelastic_Nucleon_Scattering port-against-stock comparison. compare_v.py records this file's sha256.",
+ "copied_from": "v_config.json (sha256 7058b254019718dd6d98f269a6f212398abd7c57006f8b0e2e279aa971c0467a)",
+ "frozen": "2026-12-01",
+ "stock_runs": {
+  "unweighted": "phase0/out/ref_s/{stem}_p*/O2_uva",
+  "unweighted_parts": {
+   "mb_pi0_inelnuc": 8,
+   "he_pi0_inelnuc_cuboid": 4,
+   "he_brem_inelnuc_cuboid": 4,
+   "he_pi0_inelnuc_baryonic_cuboid": 4,
+   "mb_pi0_inelnuc_uneven": 32
+  },
+  "weighted": "phase0/out/ref_w/{stem}_r*/O2_uva",
+  "weighted_replicas": 8
+ },
+ "points": [
+  "mb_pi0_inelnuc_m005",
+  "mb_pi0_inelnuc_m020",
+  "he_pi0_inelnuc_cuboid_m005",
+  "he_brem_inelnuc_cuboid_m005",
+  "he_pi0_inelnuc_baryonic_cuboid_m005",
+  "mb_pi0_inelnuc_uneven_m005"
+ ],
+ "port_trials": {
+  "mb_pi0_inelnuc": 2000000000,
+  "he_pi0_inelnuc_cuboid": 80000000,
+  "he_brem_inelnuc_cuboid": 80000000,
+  "he_pi0_inelnuc_baryonic_cuboid": 80000000,
+  "mb_pi0_inelnuc_uneven": 2000000000
+ },
+ "V1": {
+  "main_reference": "stock weighted se (phase0/out/ref_w, 8 replicas, sigma from replica spread)",
+  "port_quantity": "port weighted se = sum(prob) / trials x Vnum, sigma from per-trial sum of prob (both DM of a trial together)",
+  "max_abs_pull_per_point": 3.0,
+  "max_abs_mean_pull_times_sqrt_n": 3.0,
+  "min_chi2_p_value_over_points": 0.01,
+  "secondary_reference": "stock unweighted se (phase0/out/ref), Poisson on accepted DM",
+  "secondary_tolerance": "within max(1 %, 2 sigma); expected to show the stock running-pMax bias",
+  "also_reported": "port two-pass unweighted se against both references (not a pass criterion)"
+ },
+ "V2": null
+}
