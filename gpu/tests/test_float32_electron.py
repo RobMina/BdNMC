@@ -15,7 +15,7 @@ SCRIPT = ROOT / "validation" / "float32_electron_terms.py"
 sys.path.insert(0, str(ROOT / "validation"))
 from float32_electron_terms import window  # noqa: E402
 
-TOL = {"E2fMax": 1e-6, "sigma_tot": 2e-5, "theta(0.999 top)": 1e-4, "theta(1/4)": 1e-5}
+TOL = {"E2fMax": 1e-6, "sigma_tot": 1e-5, "theta(0.999 top)": 1e-4, "theta(1/4)": 1e-5}
 
 
 @pytest.mark.parametrize("model, mmed, mchi, emin, emax", [
@@ -43,4 +43,9 @@ def test_float32_terms(tmp_path, model, mmed, mchi, emin, emax):
         if k in ("sigma_tot", "theta(1/4)"):
             ok &= hi - lo > 0.01 * lo
         assert ok.sum() > 100
-        assert np.abs(a[ok] / b[ok] - 1).max() < tol, k
+        bound = np.full(ok.sum(), tol)
+        if k == "sigma_tot":
+            # hi - lo carries float32's rounding of each end (EeTMax / E2fMax ~2.5e-7 relative): relative to the
+            # window that grows as lo / (hi - lo) (2.6e-5 for Dark_Photon at hi - lo = 1.2e-2 lo)
+            bound = bound + 1e-6 * lo[ok] / (hi[ok] - lo[ok])
+        assert (np.abs(a[ok] / b[ok] - 1) < bound).all(), k
