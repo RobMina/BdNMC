@@ -109,3 +109,36 @@ def test_events(tmp_path):
         np.asarray(ps.sigma_Ef(Ea, ps.scat_min(sc, Ea), MCHI, MA, GCHI, GE)))
     scale = 100 * La * 3.89e-28 * e_dens * terms
     assert (np.abs(np.asarray(c["prob"]) - p) <= 1e-13 * scale).all()
+
+
+def test_text_output(tmp_path):
+    # stock's lines for this model (a patched-stock run of the same card): an unnamed massless beam proton with
+    # p = sqrt(E_beam^2 - m_p^2), Pseudoscalar, then DM, Recoil_DM, Electron per accepted DM; the Summary's model
+    # report is m_a m_chi g_chi g_quark g_e
+    import sys
+    from bdnmc_jax import output
+    from bdnmc_jax.constants import MASS_PROTON
+    path = _card(tmp_path)
+    res = pipeline.run(path, 8 * rng.BLOCK, seed=3, batch=4)
+    text, summ = tmp_path / "events.dat", tmp_path / "summary.dat"
+    n = output.write_text(res, text, summ)
+    lines = text.read_text().splitlines()
+    first = lines.index("event 1")
+    beam, med = lines[first + 1], lines[first + 2]
+    assert beam.startswith(" ") and med.split()[0] == "Pseudoscalar" and float(med.split()[5]) == MA
+    pb = np.sqrt(120.0 ** 2 - MASS_PROTON ** 2)
+    np.testing.assert_allclose([float(v) for v in beam.split()[:5]], [pb, 0, 0, pb, 0], rtol=1e-9)
+    names = {ln.split()[0] for ln in lines if ln and ln[0].isalpha()}
+    assert {"Pseudoscalar", "DM", "Recoil_DM", "Electron"} <= names and "electron" not in names
+    summary = [ln for ln in lines if ln.startswith(" Summary")][0].split()
+    assert [float(v) for v in summary[2:7]] == [MA, MCHI, GCHI, GQ, GE] and summary[7] == "NCE_electron"
+    assert summ.read_text().splitlines()[1].startswith(" 0.1 0.005 1 0.001 0.001 ")  # the empty channel name
+    sys.path.insert(0, str(ROOT / "validation"))
+    from extract_stock import extract
+    back = extract(text)
+    acc = np.asarray(res["accepted_mask"])
+    assert len(back["electron"]) == acc.sum() and n > 0
+    np.testing.assert_allclose(np.sort(back["electron"][:, 0]), np.sort(np.asarray(res["candidates"]["electron"])[acc][:, 0]),
+                               rtol=1e-9)
+    # the parent is the Pseudoscalar line, as the port's `parent` (the mediator) for a brem channel
+    assert np.all(back["parent"][:, 0] > 0)

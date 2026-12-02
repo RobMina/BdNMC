@@ -514,6 +514,8 @@ CANDIDATE_KEYS = ("block", "trial", "slot", "prob", "u_acc", "ang_ok", "dm", "el
 # delta, nucleon, species: Pion_Inelastic (`electron` then holds the pion; species indexes pion_inelastic.SPECIES)
 
 
+PRODUCTION_CHANNEL = {"Proton_Bremsstrahlung_Pseudoscalar": "Proton_Bremsstrahlung"}  # the card's name, by Channel.name
+
 CHECK_KEYS = ("count", "parent_info", "prob_sum", "recoil_ok", "e_ok", "ldet_ok")  # per block; copied to the host every batch
 
 
@@ -654,7 +656,8 @@ def _result(card_path, run, n_trials, batch, parent_sampler, stats, cat):
     trials_c = [0] * len(chans)
     for g in run["blocks"]:
         trials_c[plan[g][0]] += plan[g][2]
-    channels = [{"production_channel": "V_decay" if ch.kind == "brem" else ch.name, "name": ch.name,
+    channels = [{"production_channel": PRODUCTION_CHANNEL.get(ch.name, "V_decay" if ch.kind == "brem" else ch.name),
+                 "name": ch.name,
                  "kind": ch.kind, "mixing": ch.mixing, "vnum": ch.vnum, "trials": t, "n_hits": s["n_hits"],
                  "prob_sum": s["prob_sum"], "parent_over_bar": s["over_bar"]}
                 for ch, t, s in zip(chans, trials_c, stats["channels"])]

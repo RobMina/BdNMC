@@ -7,6 +7,7 @@ line is `proton`, `neutron` or (coherent) the material instead (kept in the same
 Pion_Inelastic writes `DM`, `Recoil_DM`, `Delta`, the nucleon (`Proton`, `Neutron`) and the pion (`pi0`, `pi+`,
 `pi-`): the pion goes in the `electron` array (the particle its cuts act on), the Delta and the nucleon in their own
 arrays, the pion's name in `pion_name`.
+Pseudoscalar_Mediator writes an unnamed beam-proton line (skipped), `Pseudoscalar` (its parent) and `Electron`.
 Particle line: name E px py pz m x0 y0 z0 t0 x1 y1 z1 t1 KE p*c0 p*c1 (Particle::report).
 Usage: extract_stock.py <events.dat> <out.npz>
 """
@@ -17,6 +18,7 @@ import numpy as np
 
 
 PARENTS = ("pion", "eta", "rho", "omega", "phi")
+MEDIATORS = ("V", "Pseudoscalar")  # the event's parent when there is no meson (brem)
 PIONS = ("pi0", "pi+", "pi-")
 NUCLEONS = ("Proton", "Neutron")  # Pion_Inelastic's names (Nucleon_Scatter writes proton, neutron)
 
@@ -36,9 +38,12 @@ def extract(path):
                     last_dm = last_pion = None
                 prev = None
                 continue
+            if line.startswith(" "):  # a particle without a name (Pseudoscalar_Mediator's beam proton)
+                prev = None
+                continue
             tok = line.split()
             name = tok[0]
-            if name in PARENTS or (name == "V" and last_pion is None):
+            if name in PARENTS or (name in MEDIATORS and last_pion is None):
                 last_pion = [float(x) for x in tok[1:5]]
             elif name == "DM":
                 last_dm = [float(x) for x in tok[1:5]]
@@ -46,7 +51,8 @@ def extract(path):
                 delta.append([float(x) for x in tok[1:5]])
             elif name in NUCLEONS:
                 nucleon.append([float(x) for x in tok[1:5]])
-            elif name in ("electron", "proton", "neutron") + PIONS or (prev == "Recoil_DM" and name not in ("V", "Recoil_DM")):
+            elif name in ("electron", "Electron", "proton", "neutron") + PIONS or (
+                    prev == "Recoil_DM" and name not in MEDIATORS + ("Recoil_DM",)):
                 if last_dm is None or last_pion is None:
                     raise ValueError(f"{name} without DM/pion: {line!r}")
                 names.append(name)
@@ -60,7 +66,7 @@ def extract(path):
         if not (len(delta) == len(nucleon) == len(e)):
             raise ValueError(f"{path}: {len(delta)} Delta, {len(nucleon)} nucleon and {len(e)} pion lines")
         out |= {"delta": np.array(delta), "nucleon": np.array(nucleon), "pion_name": np.array(names)}
-    elif any(n != "electron" for n in names):
+    elif any(n not in ("electron", "Electron") for n in names):
         out["target_name"] = np.array(names)
     return out
 

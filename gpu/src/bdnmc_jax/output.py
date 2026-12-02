@@ -47,8 +47,11 @@ from .pion_inelastic import MDELTA, SPECIES
 # Parent line per production channel as stock writes it (name, mass); None: no parent line (proton brem events
 # start with the V). Channel name in the summary file: DMGenerator::Channel_Name.
 PARENT = {"pi0_decay": ("pion", MASS_PION_NEUTRAL), "eta_decay": ("eta", MASS_ETA), "rho_decay": ("rho", mrho),
-          "omega_decay": ("omega", momega), "phi_decay": ("phi", mphi), "V_decay": None, "Brem_V": None}
-CHANNEL_NAME = {"V_decay": "Dark_Bremsstrahlung", "Brem_V": "Dark_Bremsstrahlung"}
+          "omega_decay": ("omega", momega), "phi_decay": ("phi", mphi), "V_decay": None, "Brem_V": None,
+          "Proton_Bremsstrahlung": ("", 0.0)}
+# Pseudoscalar_Mediator's parent line is the BeamDistribution proton as stock writes it: no name, mass 0, momentum
+# sqrt(E_beam^2 - m_p^2) along z (Proton_Brem::GenDM pushes it unrotated); its DMGenerator's Channel_Name is empty
+CHANNEL_NAME = {"V_decay": "Dark_Bremsstrahlung", "Brem_V": "Dark_Bremsstrahlung", "Proton_Bremsstrahlung": ""}
 FORMAT = "bdnmc-jax-events/1"
 # the recoiling target particle (candidate field `electron`): NCE_electron's electron, or NCE_nucleon's nucleon or
 # nucleus by the `target` field: (name, mass, PDG code). Nucleon_Scatter names a nucleon "proton" or "neutron" and,
@@ -183,7 +186,20 @@ def _particle(name, p4, m, origin, end, cross=(0.0, 0.0)):
 
 
 def _model_report(card, fmt):
-    return " ".join(fmt % v for v in (card.mass_v, card.mass_dm, card.epsilon, card.alpha_d))
+    """Model::Report: Kinetic_Mixing's m_V m_chi epsilon alpha_D, Pseudoscalar's m_a m_chi g_chi g_quark g_e."""
+    if card.model == "Pseudoscalar_Mediator":
+        vals = [card.get(k) for k in ("dark_mediator_mass", "dark_matter_mass", "g_chi", "g_quark",
+                                      "g_pseudoscalar_electron")]
+    else:
+        vals = (card.mass_v, card.mass_dm, card.epsilon, card.alpha_d)
+    return " ".join(fmt % v for v in vals)
+
+
+def _mediator(card):
+    """The mediator line's name and mass: V and m_V, or Pseudoscalar and m_a."""
+    if card.model == "Pseudoscalar_Mediator":
+        return "Pseudoscalar", card.get("dark_mediator_mass")
+    return "V", card.mass_v
 
 
 NO_EVENTS = ("Inelastic_Nucleon_Scattering", "Inelastic_Nucleon_Scattering_Baryonic")  # no final state simulated
@@ -224,11 +240,16 @@ def write_text(res, path, summary_path=None, run=None):
             ci = int(c["channel"][r0]) if "channel" in c else 0
             parent = parents[ci]
             if parent is not None:
-                lines.append(_particle(parent[0], c["parent"][r0], parent[1], o, o))
+                if chans[ci]["production_channel"] == "Proton_Bremsstrahlung":  # the beam proton, as stock writes it
+                    pb = float(np.sqrt(card.beam_energy ** 2 - MASS_PROTON ** 2))
+                    lines.append(_particle("", (pb, 0.0, 0.0, pb), 0.0, o, o))
+                else:
+                    lines.append(_particle(parent[0], c["parent"][r0], parent[1], o, o))
             # vector mesons: the V and its DM start at (0, 0, 0, 0) whatever the meson's position (pipeline._block)
             od = zero4 if chans[ci].get("mixing") else o
-            m_v = c["med_mass"][r0] if "med_mass" in c else card.mass_v  # off-shell: Set_Mass(sqrt(s))
-            lines.append(_particle("V", c["mediator"][r0], m_v, od, od))
+            v_name, m_v = _mediator(card)
+            m_v = c["med_mass"][r0] if "med_mass" in c else m_v  # off-shell: Set_Mass(sqrt(s))
+            lines.append(_particle(v_name, c["mediator"][r0], m_v, od, od))
             for r in rows[i:j]:
                 v = tuple(c["vertex"][r])
                 lines.append(_particle("DM", c["dm"][r], card.mass_dm, od, v, tuple(c["crossing"][r])))
@@ -240,6 +261,8 @@ def write_text(res, path, summary_path=None, run=None):
                     lines.append(_particle(p_name, c["electron"][r], p_mass, v, zero4))
                     continue
                 name, mass, _ = _target(c, r, targets)
+                if card.model == "Pseudoscalar_Mediator":
+                    name = "Electron"  # Pseudoscalar::Prepare_Signal_Channel names its recoil Electron
                 p4 = np.asarray(c["electron"][r], dtype=np.float64)
                 if targets is not None:  # the energy from the momentum (float32 cannot hold a nucleus's T)
                     p4 = np.r_[recoil_energy(p4[1:], mass), p4[1:]]
