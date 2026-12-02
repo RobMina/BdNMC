@@ -101,5 +101,11 @@ def test_events(tmp_path):
     assert ((e4[:, 0] >= lo * (1 - 1e-12)) & (e4[:, 0] <= hi * (1 + 1e-12))).all()
     # each row's probability is stock's L x 100 x 3.89e-28 x sigma_tot x n_e
     e_dens = sum(m.electron_number * m.number_density for m in parse_card(path).materials)
-    p = np.asarray(ps.scatter_probability(sc, jnp.asarray(np.asarray(c["dm"])[:, 0]), jnp.asarray(c["L"]), e_dens))
-    np.testing.assert_allclose(np.asarray(c["prob"]), p, rtol=1e-12)
+    Ea, La = jnp.asarray(np.asarray(c["dm"])[:, 0]), np.asarray(c["L"])
+    p = np.asarray(ps.scatter_probability(sc, Ea, jnp.asarray(La), e_dens))
+    # sigma_tot is sigma_Ef(hi) - sigma_Ef(lo), which cancels for narrow windows: the compiled block and this eager
+    # evaluation round differently, so the bound is on the size of the two terms (as in V0)
+    terms = np.abs(np.asarray(ps.sigma_Ef(Ea, ps.scat_max(sc, Ea), MCHI, MA, GCHI, GE))) + np.abs(
+        np.asarray(ps.sigma_Ef(Ea, ps.scat_min(sc, Ea), MCHI, MA, GCHI, GE)))
+    scale = 100 * La * 3.89e-28 * e_dens * terms
+    assert (np.abs(np.asarray(c["prob"]) - p) <= 1e-13 * scale).all()
