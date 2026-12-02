@@ -378,3 +378,36 @@ def test_inelastic_nucleon(dump):
                                        jnp.ones(2))
             got = float(inel.interpolate(sc, 0, jnp.asarray(E)))
             assert got == pytest.approx(ref, rel=1e-12, abs=0)
+
+
+def test_pseudoscalar(dump):
+    if "ps_model" not in dump:
+        pytest.skip("v0_dump.txt predates the Pseudoscalar_Mediator entries (rebuild the harness)")
+    from bdnmc_jax import pseudoscalar as ps
+    mchi, ma, gchi, gq, ge, smin, smax = dump["ps_model"][0]
+    sc = ps.PseudoscalarElectron(mchi, ma, gchi, ge, smin, smax)
+    d = dump["ps_dsigma"]
+    Ei, Ef = jnp.asarray(d[:, 0]), jnp.asarray(d[:, 1])
+    close(ps.dsigma(Ei, Ef, mchi, ma, gchi, ge), d[:, 2], 1e3)  # (Ef - me)^2 cancels at the window's low end
+    close(ps.sigma_Ef(Ei, Ef, mchi, ma, gchi, ge), d[:, 3], 1e2)
+    th = np.asarray(ps.theta_from_e2f(Ef, Ei, mchi, Me))
+    assert (np.isnan(th) == np.isnan(d[:, 4])).all()
+    ok = ~np.isnan(th)
+    np.testing.assert_allclose(np.cos(th[ok]), np.cos(d[ok, 4]), rtol=0, atol=1e-12)  # acos is ill-conditioned at 0
+    s = dump["ps_sigma"]
+    E = jnp.asarray(s[:, 0])
+    close(ps.e2f_max(E, mchi, Me), s[:, 3], cond_ee_theta(s[:, 0], 1.0))
+    close(ps.e2f_min(E, mchi, Me), s[:, 4], cond_ee_theta(s[:, 0], ps.COS_HALF_PI))
+    # sigma_tot is a difference of the antiderivative at the window's ends: bounded by those terms' size
+    hi, lo = np.asarray(ps.scat_max(sc, E)), np.asarray(ps.scat_min(sc, E))
+    scale = np.abs(np.asarray(ps.sigma_Ef(E, jnp.asarray(hi), mchi, ma, gchi, ge))) + np.abs(
+        np.asarray(ps.sigma_Ef(E, jnp.asarray(lo), mchi, ma, gchi, ge)))
+    got = np.asarray(ps.sigma_tot(sc, E))
+    assert (np.abs(got - s[:, 1]) <= 1e-12 * scale + 1e-300).all()
+    close(ps.dsigma(E, jnp.asarray(lo), mchi, ma, gchi, ge), s[:, 2], 1e3)  # dsig_max: dsigma at max(E_min, E2fMin)
+    for E0, ma_, gq_, rate in dump["ps_brem_rate"]:
+        dist = ps.PseudoscalarBrem(E0, 0.1, 0.9, 0.0, 1.0, g_quark=gq_)
+        assert dist.v_prod_rate(None, ma_) == pytest.approx(rate, rel=1e-11)
+    b = dump["ps_brem_d2N"]
+    close(ps.split(b[:, 1], b[:, 2], ma, gq), b[:, 3])
+    close(np.array([float(ps.d2N(z, pt, E0, ma, gq)) for E0, z, pt in b[:, :3]]), b[:, 4], 10.0)

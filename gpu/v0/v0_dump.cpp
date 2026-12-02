@@ -16,16 +16,24 @@
 #include "../BdNMC_LANL/src/DMNscattering.h"
 #include "../BdNMC_LANL/src/DMNscattering_Baryonic.h"
 #include <functional>
-// Scatter.h's own includes first, so that only its classes see the define: Pion_Inelastic's kinematics, cross
-// section and tables are private members, read here without changing stock
+// Scatter.h's, Model.h's and Proton_Brem.h's own includes first, so that only their classes see the defines:
+// Pion_Inelastic's kinematics, cross section and tables, Pseudoscalar's cross sections and Proton_Brem's rate are
+// private or protected members, read here without changing stock
 #include <iostream>
 #include <list>
 #include <memory>
 #include <vector>
 #include "Random.h"
 #include "DMgenerator.h"
+#include "Distribution.h"
+#include "Kinematics.h"
+#include "V_decay_gen.h"
 #define private public
+#define protected public
 #include "Scatter.h"
+#include "Model.h"
+#include "Proton_Brem.h"
+#undef protected
 #undef private
 
 #include <cmath>
@@ -346,6 +354,69 @@ int main() {
                 }
             }
             t++;
+        }
+    }
+    // Pseudoscalar_Mediator: the electron cross sections (dsigma_dEf_electron, sigma_Ef_electron, sigma_tot_electron,
+    // dsig_max) and the 2->2 kinematics they use, with the model read from a card (BDNMC_V0_PS_CARD, default
+    // ../gpu/phase0/cards/smoke/ps_brem.dat) and the card's scatter window set as Model::Prepare_Model does; and
+    // Proton_Brem with brem_split_pseudoscalar: the splitting function, d2N and the rate, with sppM set as
+    // set_fit_parameters sets it (stock bf45d75 leaves it uninitialized; the reference build has that fix)
+    {
+        const char *cp = std::getenv("BDNMC_V0_PS_CARD");
+        std::string card = cp ? cp : "../gpu/phase0/cards/smoke/ps_brem.dat";
+        std::ifstream ifs(card);
+        if (!ifs.good()) {
+            std::fprintf(stderr, "v0_dump: %s not found, its ps_* entries skipped\n", card.c_str());
+        } else {
+            std::streambuf *out = std::cout.rdbuf(nullptr);  // Parameter and Model report on stdout
+            Parameter par(ifs);
+            Pseudoscalar ps(par);
+            bool ok = ps.Set_Model_Parameters(par);
+            std::cout.rdbuf(out);
+            if (!ok) {
+                std::fprintf(stderr, "v0_dump: %s lacks the pseudoscalar parameters, ps_* entries skipped\n",
+                             card.c_str());
+            } else {
+                ps.scat_max = par.Max_Scatter_Energy();
+                ps.scat_min = par.Min_Scatter_Energy();
+                std::printf("ps_model %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", ps.mchi, ps.ma, ps.gchi, ps.gq,
+                            ps.gae, ps.scat_min, ps.scat_max);
+                for (int i = 0; i <= 30; i++) {
+                    double Ei = ps.mchi * 1.05 + 0.01 * std::pow(1.35, i);
+                    std::printf("ps_sigma %.17g %.17g %.17g %.17g %.17g\n", Ei, ps.sigma_tot_electron(Ei),
+                                ps.dsig_max(Ei), elastic_scattering::E2fMax(Ei, ps.mchi, MASS_ELECTRON),
+                                elastic_scattering::E2fMin(Ei, ps.mchi, MASS_ELECTRON));
+                    double lo = elastic_scattering::E2fMin(Ei, ps.mchi, MASS_ELECTRON);
+                    double hi = elastic_scattering::E2fMax(Ei, ps.mchi, MASS_ELECTRON);
+                    for (int j = 0; j <= 10; j++) {
+                        double Ef = lo + (hi - lo) * j / 10.0;
+                        std::printf("ps_dsigma %.17g %.17g %.17g %.17g %.17g\n", Ei, Ef, ps.dsigma_dEf_electron(Ei, Ef),
+                                    ps.sigma_Ef_electron(Ei, Ef),
+                                    elastic_scattering::Theta_from_E2f(Ef, Ei, ps.mchi, MASS_ELECTRON));
+                    }
+                }
+                using namespace std::placeholders;
+                Particle med(ps.ma);
+                med.name = "Pseudoscalar";
+                Particle dm(ps.mchi);
+                dm.name = "DM";
+                std::shared_ptr<DMGenerator> dec(new Two_Body_Decay_Gen(1.0, ps.ma, "Pseudoscalar", dm, dm));
+                std::function<double(double, double)> split = std::bind(brem_split_pseudoscalar, _1, _2, ps.ma,
+                                                                         ps.gq * ps.proton_form_factor(ps.ma * ps.ma));
+                for (double E : {8.9, 120.0}) {
+                    std::string mode = "Proton_Bremsstrahlung_Pseudoscalar";
+                    Proton_Brem pb(E, split, med, 1.0, 0.9, 0.1, mode, dec, 0.0);
+                    pb.sppM = std::pow(2 * MASS_PROTON + pb.Mpp, 2);
+                    pb.calc_V_prod_rate();
+                    std::printf("ps_brem_rate %.17g %.17g %.17g %.17g\n", E, ps.ma, ps.gq, pb.V_prod_rate());
+                    for (int i = 0; i <= 8; i++)
+                        for (int j = 0; j <= 8; j++) {
+                            double z = 0.1 + 0.8 * i / 8.0, pt = 1.0 * j / 8.0;
+                            std::printf("ps_brem_d2N %.17g %.17g %.17g %.17g %.17g\n", E, z, pt,
+                                        brem_split_pseudoscalar(z, pt, ps.ma, ps.gq), pb.d2N_proton_brem_to_out(z, pt));
+                        }
+                }
+            }
         }
     }
     return 0;

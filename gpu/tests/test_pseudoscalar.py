@@ -1,0 +1,104 @@
+"""Pseudoscalar_Mediator: the electron cross sections (the antiderivative against the integral, the float32 form,
+the bar), the pseudoscalar brem (rate, the window's refusals), the pipeline's events (both DM tested, the recoil's
+kinematics and window) and the refusals."""
+from pathlib import Path
+
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from scipy import integrate
+
+import bdnmc_jax  # noqa: F401
+from bdnmc_jax import pipeline, pseudoscalar as ps, rng
+from bdnmc_jax.card import parse_card
+from bdnmc_jax.constants import MASS_ELECTRON as Me
+
+ROOT = Path(__file__).resolve().parents[1]
+CARD = ROOT / "phase0" / "cards" / "smoke" / "ps_brem.dat"
+MCHI, MA, GCHI, GQ, GE = 0.005, 0.1, 1.0, 1e-3, 1e-3
+
+
+def _card(tmp_path, **keys):
+    lines = CARD.read_text().splitlines()
+    for k, v in keys.items():
+        if any(ln.split()[:1] == [k] for ln in lines):
+            lines = [f"{k} {v}" if ln.split()[:1] == [k] else ln for ln in lines]
+        else:
+            lines.append(f"{k} {v}")
+    path = tmp_path / "ps.dat"
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_cross_sections():
+    sc = ps.PseudoscalarElectron(MCHI, MA, GCHI, GE, 0.035, 120.0)
+    for E in (0.5, 3.0, 30.0):
+        lo, hi = float(ps.scat_min(sc, jnp.asarray(E))), float(ps.scat_max(sc, jnp.asarray(E)))
+        assert hi > lo
+        # sigma_Ef is the antiderivative of dsigma: sigma_tot is dsigma's integral over the window
+        num = integrate.quad(lambda x: ps.dsigma(E, x, MCHI, MA, GCHI, GE), lo, hi, epsrel=1e-11, limit=200)[0]
+        assert float(ps.sigma_tot(sc, jnp.asarray(E))) == pytest.approx(num, rel=1e-8)
+        # the float32 form of the difference equals stock's in float64
+        assert float(ps._sigma_difference(E, hi, lo, MCHI, MA, GCHI, GE)) == pytest.approx(num, rel=1e-9)
+        # dsigma rises with E_f: the bar max(dsigma(E_f max), dsigma(E_f min)) is its maximum (nothing clipped)
+        x = np.linspace(lo, hi, 1001)
+        f = np.asarray(ps.dsigma(jnp.full(x.shape, E), jnp.asarray(x), MCHI, MA, GCHI, GE))
+        assert np.all(np.diff(f) > 0) and f.max() == pytest.approx(max(f[0], f[-1]), rel=1e-14)
+    # an empty window (E_f max below the card's minimum) gives sigma_tot < 0 and probability 0
+    E = jnp.asarray([0.006])
+    assert float(ps.scat_max(sc, E)[0]) < float(ps.scat_min(sc, E)[0])
+    assert float(ps.scatter_probability(sc, E, jnp.asarray([1.0]), 1e23)[0]) == 0.0
+
+
+def test_brem_rate_and_window():
+    dist = ps.PseudoscalarBrem(120.0, 0.1, 0.9, 0.0, 1.0, g_quark=GQ)
+    rate = dist.v_prod_rate(None, MA)
+    # stock's Simpson rule on 200 x 200 steps against an adaptive integral of the same function (pT in the pT^2 slot)
+    ref = integrate.dblquad(lambda pt, z: float(ps.d2N(z, pt, 120.0, MA, GQ)), 0.1, 0.9, 0.0, 1.0,
+                            epsabs=0, epsrel=1e-9)[0]
+    assert rate == pytest.approx(ref, rel=1e-6)
+    # the sampler's shape is d2N without its constant factors
+    z, pt = jnp.asarray([0.2, 0.7]), jnp.asarray([0.1, 0.8])
+    ratio = np.asarray(dist.shape(z, pt, MA)) / np.asarray(ps.d2N(z, pt, 120.0, MA, GQ))
+    assert ratio[0] == pytest.approx(ratio[1], rel=1e-12)
+    with pytest.raises(ValueError):
+        ps.PseudoscalarBrem(120.0, 0.5, 0.2, 0.0, 1.0, g_quark=GQ).check()
+
+
+def test_refusals(tmp_path):
+    with pytest.raises(NotImplementedError, match="neutrinos"):
+        pipeline.setup(parse_card(_card(tmp_path, dark_mediator_mass=0.008)))
+    with pytest.raises(NotImplementedError, match="signal channel"):
+        pipeline.setup(parse_card(_card(tmp_path, signal_channel="NCE_nucleon")))
+    lines = [ln for ln in CARD.read_text().splitlines() if not ln.startswith("production_distribution")]
+    (tmp_path / "nodist.dat").write_text("\n".join(lines) + "\n")
+    with pytest.raises(ValueError, match="beam distribution"):
+        pipeline.setup(parse_card(tmp_path / "nodist.dat"))
+    lines = [ln for ln in CARD.read_text().splitlines() if not ln.startswith("g_chi")]
+    (tmp_path / "nog.dat").write_text("\n".join(lines) + "\n")
+    with pytest.raises(ValueError, match="g_chi"):
+        pipeline.setup(parse_card(tmp_path / "nog.dat"))
+
+
+def test_events(tmp_path):
+    path = _card(tmp_path)
+    det, sc, chans = pipeline.setup(parse_card(path))
+    ch = chans[0]
+    assert ch.kind == "brem" and ch.both_dm and ch.vnum > 0
+    res = pipeline.run(path, 8 * rng.BLOCK, seed=3, batch=4)
+    c = res["candidates"]
+    ok = np.asarray(c["ang_ok"])
+    assert ok.sum() > 50 and res["se_weighted"] > 0
+    # both DM of a trial can reach the detector (no short-circuit)
+    trial = np.asarray(c["block"]).astype(np.int64) * rng.BLOCK + np.asarray(c["trial"])
+    assert (np.unique(trial, return_counts=True)[1] == 2).any()
+    e4, r4, dm = (np.asarray(c[k])[ok] for k in ("electron", "recoil_dm", "dm"))
+    np.testing.assert_allclose(e4[:, 1:] + r4[:, 1:], dm[:, 1:], atol=1e-9)
+    np.testing.assert_allclose(np.sqrt(e4[:, 0] ** 2 - (e4[:, 1:] ** 2).sum(1)), Me, rtol=1e-6)
+    E = jnp.asarray(dm[:, 0])
+    hi, lo = np.asarray(ps.scat_max(sc, E)), np.asarray(ps.scat_min(sc, E))
+    assert ((e4[:, 0] >= lo * (1 - 1e-12)) & (e4[:, 0] <= hi * (1 + 1e-12))).all()
+    # each row's probability is stock's L x 100 x 3.89e-28 x sigma_tot x n_e
+    e_dens = sum(m.electron_number * m.number_density for m in parse_card(path).materials)
+    p = np.asarray(ps.scatter_probability(sc, jnp.asarray(np.asarray(c["dm"])[:, 0]), jnp.asarray(c["L"]), e_dens))
+    np.testing.assert_allclose(np.asarray(c["prob"]), p, rtol=1e-12)

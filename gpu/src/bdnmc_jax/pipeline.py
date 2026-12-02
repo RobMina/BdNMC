@@ -25,7 +25,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from . import (branching, brem, card as cardmod, decay, detector, electron, nucleon, offshell, output, parents, particle_list,
-               inelastic_nucleon, pion_inelastic,
+               inelastic_nucleon, pion_inelastic, pseudoscalar,
                rng)
 from . import PRECISION
 from .constants import MASS_ELECTRON as Me, MASS_PION_NEUTRAL, MASS_ETA, momega, mphi, mrho, pi, speed_of_light
@@ -56,6 +56,9 @@ class Channel:
     offset: tuple = None
     # the card's timing_cut (s), 0 for none: each accepted DM counts with min(t_delay / timing_cut, 1)
     timing_cut: float = 0.0
+    # brem: test both DM against the detector independently (Two_Body_Decay_Gen, Pseudoscalar_Mediator); False is
+    # the Dark_Photon brem's short-circuit (the second DM only when the first misses)
+    both_dm: bool = False
 
 
 # Masses, the sampler bars, Vnum, m_V Gamma_V and the list rows are traced leaves under jit (no recompile per mass,
@@ -63,7 +66,7 @@ class Channel:
 # and whether the decay is off-shell or by mixing are static.
 jax.tree_util.register_dataclass(
     Channel, data_fields=["m_meson", "fmax", "vnum", "m_v", "m_dm", "rows", "decay_fmax", "mv_gamma"],
-    meta_fields=["name", "dist", "kind", "offshell", "mixing", "offset", "timing_cut"])
+    meta_fields=["name", "dist", "kind", "offshell", "mixing", "offset", "timing_cut", "both_dm"])
 
 
 @lru_cache(maxsize=None)
@@ -117,8 +120,15 @@ def setup(card, parent_sampler="stock", closed=None):
 def _detector_and_signal(card, parent_sampler):
     if parent_sampler not in PARENT_SAMPLERS:
         raise ValueError(f"parent_sampler {parent_sampler!r} not in {PARENT_SAMPLERS}")
-    if card.model not in ("Dark_Photon", "Dark_Photon_DM"):
+    if card.model not in ("Dark_Photon", "Dark_Photon_DM", "Pseudoscalar_Mediator"):
         raise NotImplementedError(f"model {card.model}")
+    if card.model == "Pseudoscalar_Mediator":
+        if card.signal_channel != "NCE_electron":  # Pseudoscalar::Prepare_Signal_Channel knows only this one
+            raise NotImplementedError(f"Pseudoscalar_Mediator with signal channel {card.signal_channel}")
+        mchi, ma, gchi, gq, ge = pseudoscalar.params(card)
+        return detector.from_card(card), pseudoscalar.PseudoscalarElectron(
+            mchi, ma, gchi, ge, card.min_scatter_energy, card.max_scatter_energy, card.min_scatter_angle,
+            card.max_scatter_angle)
     if card.signal_channel not in ("NCE_electron", "NCE_nucleon", "NCE_nucleon_baryonic", *pion_inelastic.VARIANTS,
                                    *inelastic_nucleon.CHANNELS):
         raise NotImplementedError(f"signal channel {card.signal_channel}")
@@ -173,6 +183,8 @@ def _offset(ch):
 
 
 def _channel_body(card, ch, parent_sampler):
+    if card.model == "Pseudoscalar_Mediator":
+        return _pseudoscalar_channel(card, ch, parent_sampler)
     if ch.production_channel in ("V_decay", "Brem_V") and ch.production_distribution == "proton_brem":
         return _brem_channel(card, ch, parent_sampler)
     if ch.production_channel not in MESONS:
@@ -265,6 +277,26 @@ def _brem_channel(card, ch, parent_sampler):
     else:
         fmax = float(dist.find_fmax(card.mass_v))
     return Channel("Dark_Bremsstrahlung", card.mass_v, dist, fmax, vnum, card.mass_v, card.mass_dm, kind="brem")
+
+
+def _pseudoscalar_channel(card, ch, parent_sampler):
+    """Pseudoscalar::Prepare_Production_Channel: Proton_Bremsstrahlung only (Drell_Yan is commented out in stock),
+    with any production_distribution Model.cpp makes a BeamDistribution for; Vnum = rate x POT."""
+    if ch.production_channel != "Proton_Bremsstrahlung":
+        raise NotImplementedError(f"Pseudoscalar_Mediator with production channel {ch.production_channel}")
+    if ch.production_distribution not in ("proton_beam", "proton_brem", "proton_brem_baryonic"):
+        raise ValueError(f"production_distribution {ch.production_distribution!r}: stock's Model.cpp throws "
+                         "(Proton_Bremsstrahlung needs a beam distribution, e.g. proton_beam)")
+    if parent_sampler != "stock":
+        raise NotImplementedError("parent_sampler 'envelope' is not validated for Pseudoscalar_Mediator")
+    mchi, ma, _, gq, _ = pseudoscalar.params(card)
+    if ma < 2 * mchi:
+        raise NotImplementedError("Pseudoscalar_Mediator with m_a < 2 m_chi (stock: a -> two neutrinos with a lifetime)")
+    dist = pseudoscalar.PseudoscalarBrem(card.beam_energy, ch.zmin, ch.zmax, ch.ptmin, ch.ptmax, g_quark=gq)
+    dist.check()
+    vnum = dist.v_prod_rate(None, ma) * card.pot
+    fmax = float(dist.find_fmax(ma))
+    return Channel("Proton_Bremsstrahlung_Pseudoscalar", ma, dist, fmax, vnum, ma, mchi, kind="brem", both_dm=True)
 
 
 def _recoil(sc, key, key_phi, dm, live, u_pos, t_in, t_out, origin=None, max_rounds=10_000):
@@ -365,14 +397,17 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
     origin2 = None if dm_origin is None else jnp.concatenate([dm_origin, dm_origin])
     L, t_in, t_out = detector.ldet(det, jnp.zeros((2 * n, 3)) if dm_origin is None else origin2[:, :3], dm[:, 1:])
     hit = (L > 0) & jnp.concatenate([valid, valid])
-    if ch.kind == "brem":
+    if ch.kind == "brem" and not ch.both_dm:
         # V_decay_gen::GenDM tests `det_int(dm1) > 0 || det_int(dm2) > 0`: the second DM is kept only when the
         # first misses, so a brem event never has two DM.
         hit = hit & jnp.concatenate([jnp.ones(n, bool), ~(L[:n] > 0)])
     is_nucleon = isinstance(sc, nucleon.NucleonScatter)
     is_pion = isinstance(sc, pion_inelastic.PionInelastic)
     is_inel = isinstance(sc, inelastic_nucleon.InelasticNucleon)
-    if is_inel:
+    is_ps = isinstance(sc, pseudoscalar.PseudoscalarElectron)
+    if is_ps:
+        prob = jnp.where(hit, pseudoscalar.scatter_probability(sc, dm[:, 0], L, e_density), 0.0)
+    elif is_inel:
         prob = jnp.where(hit, inelastic_nucleon.scatter_probability(sc, dm[:, 0], L), 0.0)
     elif is_nucleon:
         prob = jnp.where(hit, nucleon.scatter_probability(sc, dm[:, 0], L), 0.0)
@@ -389,7 +424,11 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
     live = prob[safe] > 0
     corigin = None if dm_origin is None else origin2[safe]
     target = pion_rows = None
-    if is_inel:
+    if is_ps:
+        e4, r4, ang_ok, recoil_done = pseudoscalar.recoil(sc, jax.random.fold_in(key, rng.RECOIL),
+                                                          jax.random.fold_in(key, rng.RECOIL_PHI), cdm, live)
+        vtx = _vertex(cdm, u_pos, ct_in, ct_out, corigin)
+    elif is_inel:
         # no final state (stock inserts an empty nucleon and allows summary output only): every DM with prob > 0
         # scatters; `electron` and `recoil_dm` are zero
         e4 = r4 = jnp.zeros_like(cdm)
