@@ -2,8 +2,11 @@
 relative error of float32 E_e max (EeTMax / E2fMax), sigma_tot and the recoil electron's angle (at 0.999 of the
 window top and at a quarter of the window) against float64 of the same port functions, each precision in its own
 process (BDNMC_JAX_PRECISION, as the port's runs). --model dark_photon is electron.py (Dark_Photon NCE_electron,
---ma the dark photon mass), pseudoscalar is pseudoscalar.py (Pseudoscalar_Mediator). Prints the median and max |rel|
-per term and DM energy range.
+--ma the dark photon mass), pseudoscalar is pseudoscalar.py (Pseudoscalar_Mediator). Also the differential cross
+section at the window top, 1e-6 and 1e-3 of the window below it and a quarter of the window, at float32 inputs both
+processes share (near the top Dark_Photon's dsigma_dEe is ill-conditioned: its two terms, each ~E m_chi^2, cancel
+to ~E Me^2, so float32 rounding is amplified by ~m_chi^2 / Me^2, 1e-3 at 45 MeV; stock's order already takes E - E_e
+exactly). Prints the median and max |rel| per term and DM energy range.
 Usage: float32_electron_terms.py [--model pseudoscalar|dark_photon] [--ma 1.0] [--mchi 0.005] [--emin 0.035]
        [--emax 120]
 """
@@ -38,8 +41,33 @@ def terms(E, model, mchi, ma, emin, emax):
 
         def angle(x):
             return electron.theta_ee(x, E, mchi)
-    return {"E2fMax": tmax, "sigma_tot": sig, "theta(0.999 top)": angle(0.999 * hi),
-            "theta(1/4)": angle(lo + 0.25 * (hi - lo))}
+    out = {"E2fMax": tmax, "sigma_tot": sig, "theta(0.999 top)": angle(0.999 * hi),
+           "theta(1/4)": angle(lo + 0.25 * (hi - lo))}
+    # the differential cross section at inputs both processes share (float32 values, exact in float64): near the
+    # window top it is ill-conditioned in E_e, so rounding the inputs would hide the evaluation's own error
+    E32, at = shared_inputs(np.asarray(E, float), mchi, emin, emax)
+    for name, x in at.items():
+        if model == "pseudoscalar":
+            out[f"dsigma({name})"] = ps.dsigma(jnp.asarray(E32.astype(float)), jnp.asarray(x.astype(float)), mchi, ma, 1.0, 1e-3)
+        else:
+            out[f"dsigma({name})"] = electron.dsigma_dEe(jnp.asarray(x.astype(float)), jnp.asarray(E32.astype(float)), mchi, ma, 1e-3, 0.5)
+    return out
+
+
+def shared_inputs(E, mchi, emin, emax):
+    """float32 DM energies and electron energies at the window top (rounded down onto it), 1e-6 and 1e-3 of the
+    window below it, and a quarter of the window, from float64 kinematics without cancellation: E - E_e max =
+    (E + m_e) (m_chi^2 - m_e^2) / (2 E m_e + m_e^2 + m_chi^2)."""
+    E32 = E.astype(np.float32)
+    e = E32.astype(float)
+    top = np.minimum(emax, e - (e + me) * (mchi ** 2 - me ** 2) / (2 * e * me + me ** 2 + mchi ** 2))
+    lo = np.full_like(e, max(emin, me))
+    at = {}
+    for name, f in (("top", 0.0), ("top - 1e-6", 1e-6), ("top - 1e-3", 1e-3), ("1/4", 0.75)):
+        x = (top - f * (top - lo)).astype(np.float32)
+        x = np.where(x.astype(float) > top, np.nextafter(x, np.float32(0)), x)
+        at[name] = x
+    return E32, at
 
 
 def window(E, model, mchi, ma, emin, emax):
