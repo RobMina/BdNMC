@@ -4,10 +4,10 @@ How the JAX port in [`gpu/`](../gpu) is checked against stock BdNMC, and the res
 G1 A100 node) are described in [test-environments.md](test-environments.md); throughput is in
 [gpu-performance.md](gpu-performance.md).
 
-**Status (2026-12-02).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
+**Status (2026-12-03).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
 `DecayDM` and off-shell `DecayDM_Off_Shell`, and proton bremsstrahlung (`V_decay` with `proton_brem`); sphere,
 cylinder and cuboid detectors; `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent), and `Pion_Inelastic` (with its
-charged and Delta_to_Gamma variants), and `Inelastic_Nucleon_Scattering` (rate only); the `Pseudoscalar_Mediator` model (proton brem, `NCE_electron`); the `Dark_Scalar` model (proton brem, `Scalar_Signal_Decay`); one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
+charged and Delta_to_Gamma variants), and `Inelastic_Nucleon_Scattering` (rate only); the `Pseudoscalar_Mediator` model (proton brem, `NCE_electron`); the `Dark_Scalar` model (proton brem, `Scalar_Signal_Decay`); the `Inelastic_Dark_Matter` model (on-shell pi0 and eta, off-shell meson, proton brem; `NCE_electron`, `NCE_nucleon` incoherent and coherent, `DM2_Signal_Decay`); one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
 - **pi0, `parent_sampler="stock"`** (the default) passes V0, V1 and V2 on CPU (L1) and on an A100 (G1).
 - **pi0, `parent_sampler="envelope"`** is validated on G1 under a pre-declared repeat rule, after failing V2 once
   (see [below](#the-envelope-sampler)).
@@ -57,6 +57,10 @@ charged and Delta_to_Gamma variants), and `Inelastic_Nucleon_Scattering` (rate o
 - **Dark_Scalar** (proton brem of a Higgs-mixed scalar, decaying to e+e- or mu+mu- inside the detector) passes V1 and
   V2 against stock `bf45d75` on G2 in float64 and float32, and float32 against float64, at the first attempt
   ([below](#dark_scalar), 2026-12-02).
+- **Inelastic_Dark_Matter** (A' -> chi_1 chi_2 from meson decay or proton brem; chi_1 and chi_2 scattering off
+  electrons, nucleons or nuclei, or chi_2 -> l l chi_1 in the detector) passes V1 and V2 against stock `bf45d75` on
+  G2 in float64 at the first attempt, and in float32 and float32 against float64 after one float32 rewrite of the
+  recoil sampler (in the target's kinetic energy) ([below](#inelastic_dark_matter), 2026-12-03).
 - **Not validated yet:** the other signals and other models ([list](#not-validated-yet)).
 - **Event output** (text and HDF5) is tested for format and content ([Unit tests](#unit-tests)); it does not change
   the physics.
@@ -147,6 +151,17 @@ Measured on the reference sets (`phase0/bias_weighted.py`, `phase0/compare_long_
   Gamma(S -> ee) / Gamma, so above the dimuon threshold the two lepton channels are equally likely and the summed
   branching ratio is 2 BR(ee), not BR(ee) + BR(mu mu). The port keeps it (the mu mu share is 0.5 at every point
   above threshold).
+- **`Inelastic_Dark_Matter`'s Vnum is a Monte Carlo number.** Stock integrates the three-body widths (meson -> chi_1
+  chi_2 gamma, chi_2 -> l l chi_1) with plain Monte Carlo, stopped when two estimates agree within 1 %, so its Vnum
+  and widths differ from run to run by 0.1-1 %. The port integrates them deterministically; V1 compares se / Vnum
+  and checks the port's Vnum against the stock runs' mean separately ([below](#inelastic_dark_matter)).
+- **Stock prints V_num to 6 significant digits.** Where every stock run has the same Vnum (proton brem), the
+  comparison cannot resolve a difference below half a unit in the sixth digit.
+- **`SignalDecay_2` aborts a weighted run.** With no burn-in, pMax is 0 and every candidate with a decay
+  probability > 0 is accepted; a slow chi_2 whose probability is ~5e-324 makes `generate_decay_time` miss [t1, t2]
+  500 times, and stock throws (exit 134, the message in the run's stderr). Two of the eight
+  `he_idm_pi0_dm2decay` weighted replicas ended so; the comparison drops runs that end with that abort and records
+  them. The port's decay time (log1p and expm1) is finite there.
 - **BMPT's parent sampler has a run-length bias.** It keeps its own running maximum (10,000 burn-in draws), so
   early parents are spread too widely. 5e6-trial weighted runs come out 0.20 ± 0.07 % below an 8.6e7-trial run
   (-0.24, +0.11, -0.27, -0.24 % at the four masses).
@@ -1024,6 +1039,121 @@ event carries the two leptons from the decay vertex.
   brem density d2N on a 9 x 9 grid, the rate over two windows and the decay probability, from stock's
   `Scalar_Mediator` and `Generic_Bremsstrahlung` (CI).
 
+### Inelastic_Dark_Matter
+
+`model Inelastic_Dark_Matter` (stock `src/Inelastic_Dark_Matter.cpp`): two DM states chi_1 (m_1) and the heavier
+chi_2 (m_2) coupled to a dark photon A' (m_A', kinetic mixing `epsilon`, `alpha_D`), which decays to chi_1 chi_2 only.
+
+- **Production**, with stock's generators: `pi0_decay` and `eta_decay` on-shell (meson -> gamma A', A' -> chi_1
+  chi_2, both DM tested) or off-shell (meson -> chi_1 chi_2 gamma through the three-body generator; stock tests chi_2
+  and the photon, not chi_1), off-shell when the three-body branching ratio exceeds 1.8 times the on-shell one; and
+  `V_decay` with `proton_brem` (the Dark_Photon brem, Vnum = rate x POT).
+- **Signals:** `NCE_electron` (chi_1 e -> chi_2 e and chi_2 e -> chi_1 e), `NCE_nucleon` off protons and neutrons
+  or, with `coherent true`, each material's nucleus (both directions), and `DM2_Signal_Decay` (chi_2 -> l+ l- chi_1
+  inside the detector, stock's `SignalDecay_2`).
+- **The chi_2 chain:** with an NCE signal and a finite chi_2 lifetime, the produced chi_2 decays in flight (chi_2 ->
+  e e chi_1 or mu mu chi_1 by partial width): its detector path ends at the decay point, and the chi_1 it makes is a
+  candidate too. A scattered chi_2 decays after the scatter; its products are written when they reach the detector.
+- **Behaviours kept from stock:** a chi_2 whose decay products reach the detector is a second candidate (stock
+  inserts it into the event twice); the sphere's `END_SET` exit (a particle decaying before its exit has its exit
+  set to path parameter 1, so it misses unless its entry is below 1); the off-shell chi_1 not tested; Vnum's
+  three-body branching ratio in both modes; `min_scatter_energy` and `max_scatter_energy` on the target recoil's
+  total energy, or its kinetic energy with `kinetic_energy_cut true`, and the angle cuts on the recoil.
+- **Where the port differs:** the three-body widths are adaptive Gauss-Kronrod integrals (stock: Monte Carlo,
+  [above](#stock-behaviours-that-matter-for-the-comparison)); the three-body samplers and the recoil sampler use
+  fixed bars where stock's start at 0 and rise (with 1000 burn-in draws); the decay time uses log1p and expm1. The
+  recoil sampler draws stock's law min(dsigma / bar, 1) in the momentum transfer t, with proposals ~ 1 / (c - t)^2
+  and a bound from a grid uniform in log(c - t) (a grid uniform in the recoil energy missed the peak off nucleons at
+  |t| ~ 0.1-1 GeV^2). Stock draws the recoil energy uniformly and accepts about 1e-4 of the draws off nuclei, so its
+  brem NCE points cost 187 (nucleons) and 1438 (nuclei) us per trial on a C1 core, against 7.5-28 us at the other
+  points.
+- **What the port accepts:** `pi0_decay` with `pi0_sanfordwang` or `bmpt`, `eta_decay` with `k0_sanfordwang` or
+  `bpmt_k0`, `V_decay` with `proton_brem`, stock parent sampler only. Refused: the envelope sampler, position offsets
+  and timing cuts, `DM2_Signal_Decay` with m_2 <= m_1 + 2 m_e (stock fails there too), brem with m_A' < m_1 + m_2
+  (stock throws), coherent scattering without a material. A closed meson channel (m_1 + m_2 > the meson mass) is left
+  out, as stock gives it Vnum 0.
+- **float32:** in float32 the target recoil's total energy cannot hold its kinetic energy (off a carbon nucleus, T ~
+  1e-5 GeV on 11 GeV). float32 samples the kinetic energy T = -t / (2 m_target) directly: the window, dsigma (in t =
+  -2 m_target T) and the angle (sin^2 from the window's ends, atan2) all in T, and the coherent form factor by its
+  series below x = 0.3, where the spherical Bessel form cancels. float64 keeps stock's forms. Also in float32 only:
+  the recoil angle from atan2 with sin^2 = s (r_hi - E4)(E4 - r_lo) / (p1^2 p4^2) (acos was on a ~0.3 mrad grid
+  forward), and -log1p(-u) decay times.
+- **Frozen config** `gpu/validation/v_config_idm.json` (`phase0/make_idm_cards.py --freeze`, after the stock runs
+  were sized from the port's rates, before the first comparison): V1 copied from `v_config.json`, but on se / Vnum
+  (stock's weighted se divided by its own Vnum, times the port's), with the port's Vnum checked against the mean of
+  every stock run's logged V_num (|pull| <= 3, or a relative 1e-6 where the stock runs agree exactly); V2 with the
+  target recoil as `E_e`, `theta_e`, the scattered DM as `E_chi`, `theta_chi`, and the parent; for
+  `DM2_Signal_Decay` the first lepton as the electron, chi_2 as the DM, the second lepton's energy `E_l2` and the
+  opening angle; the chi_2 share of the scattered DM and the second target's share (neutron, or hydrogen of the
+  coherent pair) as pulls (|pull| <= 3). All points have epsilon 1e-3, alpha_D 0.1, m_A' 0.1 GeV, m_1 5 MeV, m_2 8
+  MeV unless listed; the detector, beam and materials are those of the validated Dark_Photon cards.
+
+| Point | Production, detector | Signal | Differs by |
+|---|---|---|---|
+| `he_idm_pi0_electron` | 120 GeV BMPT pi0, cuboid | `NCE_electron` | (chi_2 lives far beyond the detector) |
+| `he_idm_pi0_chain` | 120 GeV BMPT pi0, cuboid | `NCE_electron` | m_2 30 MeV: chi_2 decays on the way (~100 m), the chain's chi_1 scatters, a scattered chi_2 decays |
+| `he_idm_eta_offshell` | 120 GeV BMPT eta, cuboid | `NCE_electron` | m_A' 0.6 GeV, m_1 50, m_2 80 MeV: off-shell eta -> chi_1 chi_2 gamma |
+| `he_idm_brem_nucleon` | 120 GeV proton brem, cuboid | `NCE_nucleon` | protons and neutrons |
+| `he_idm_brem_coherent` | 120 GeV proton brem, cuboid | `NCE_nucleon`, `coherent true` | the carbon and hydrogen nuclei |
+| `he_idm_pi0_dm2decay` | 120 GeV BMPT pi0, cuboid | `DM2_Signal_Decay` | m_2 30 MeV |
+| `he_idm_brem_dm2decay` | 120 GeV proton brem, cuboid | `DM2_Signal_Decay` | m_2 30 MeV |
+| `mb_idm_pi0_electron` | 8.9 GeV Sanford-Wang pi0, sphere | `NCE_electron` | the sphere's `END_SET` exit |
+| `he_idm_pi0_cut` | 120 GeV BMPT pi0, cuboid | `NCE_electron` | `kinetic_energy_cut true`, recoil T in [0.1, 5] GeV, angle in [0.001, 0.05] |
+
+- **Port runs:** 1e8 trials at the brem NCE points, 2e8 at `he_idm_pi0_electron`, 8e8 at 8.9 GeV and 4e8 at the
+  others, on G2 (RTX A6000; the set's sampling took 883 s in float64 and 628 s in float32). **References:** 5e5
+  unweighted events per point in 4 or 8 parts and 8 weighted replicas (4e8 trials, 8e8 at 8.9 GeV, 4e7 and 1.6e7 at
+  the brem NCE points, where stock is slowest), on C1 (stock `bf45d75`, 124 runs).
+
+| Configuration | Env | Commit | V1: max \|pull\| / mean pull / chi2 p | V2: KS p / min p / max tail pull | Result |
+|---|---|---|---|---|---|
+| float64 | G2 | `312a356` | 1.94 / -0.44 / 0.17 | 0.98 / 0.0023 / 1.90 | **pass** |
+| float32 | G2 | `f6c2487` | 1.68 / -0.34 / 0.55 | 0.24 / 0.0084 / 1.71 | **pass** |
+| float32 against float64 | G2 | `f6c2487` | 1.47 / -0.02 / 0.70 | 0.49 / 0.0005 / 2.13 | **pass** |
+
+- **float64** (run at `312a356`; the float64 code path is the same at `f6c2487`): port / stock weighted - 1 per
+  point:
+
+  | Point | port / stock - 1 | pull | against stock unweighted | Vnum: port / stock mean - 1 |
+  |---|---|---|---|---|
+  | `he_idm_pi0_electron` | +0.040 % | +0.63 | -0.56 % | +2.2e-3 (pull +1.55) |
+  | `he_idm_pi0_chain` | -0.050 % | -0.76 | -0.79 % | +2.0e-3 (+1.03) |
+  | `he_idm_eta_offshell` | -0.021 % | -0.20 | -2.04 % | -7.6e-5 (-0.26) |
+  | `he_idm_brem_nucleon` | -0.082 % | -1.69 | -0.15 % | -1.7e-6 (stock runs identical) |
+  | `he_idm_brem_coherent` | -0.068 % | -1.08 | +0.09 % | -1.7e-6 (identical) |
+  | `he_idm_pi0_dm2decay` | +0.008 % | +0.05 | -0.44 % | +4.1e-4 (+0.33) |
+  | `he_idm_brem_dm2decay` | +0.161 % | +1.94 | -0.09 % | -1.7e-6 (identical) |
+  | `mb_idm_pi0_electron` | -0.162 % | -1.45 | -0.47 % | -5.4e-4 (-0.48) |
+  | `he_idm_pi0_cut` | -0.059 % | -1.39 | -0.10 % | -3.4e-3 (-1.96) |
+
+  The chi_2 shares (0.016 at the chain point, 0.50 to 0.99 elsewhere) and the second-target shares (neutrons 0.0038
+  at the nucleon point, hydrogen 0.228 at the coherent point) agree with stock within 0.82 sigma. Stock's
+  brem rate is identical in every run and the port's differs from it by -1.7e-6, which the 6-digit print cannot
+  resolve.
+- **float32:** within -0.106 % and +0.127 % of stock per point (largest pulls -1.68 at the coherent point and +1.53
+  at `he_idm_brem_dm2decay`), and within -0.09 % and +0.12 % of float64 (largest pull +1.47 at the cut point). The
+  shares agree with stock within 1.33 sigma.
+- **Deviations from the frozen config**, all decided after the first comparison and recorded here:
+  - **Vnum at the brem points:** the frozen rule's relative 1e-6 (for stock runs that agree exactly) is finer than
+    stock's 6-digit V_num print; the check passes when the difference is within max(1e-6, half a unit in the
+    printed sixth digit) (`compare_v.py`, `f6c2487`). The three brem points differ by 1.7e-6 and 1.8e-6.
+  - **`he_idm_pi0_dm2decay`:** 6 weighted replicas, not 8: two ended with stock's `SignalDecay_2` abort
+    ([above](#stock-behaviours-that-matter-for-the-comparison)) and are dropped (`compare_v.py`, `74453f5`).
+  - **Secondary at `he_idm_eta_offshell`:** the port is 2.04 % below stock's unweighted rate, outside the
+    secondary's max(1 %, 2 sigma); stock's unweighted rate is itself 2.1 % above its own weighted rate (the running
+    pMax, [above](#stock-behaviours-that-matter-for-the-comparison)), and the port agrees with the weighted rate
+    (-0.02 %). The secondary is not a pass criterion.
+- **float32 history:** the first float32 run failed V1 at `he_idm_brem_coherent` (pull -1291) with non-finite
+  recoil angles at both brem NCE points: the recoil's total energy held its kinetic energy in a few ulp. The kinetic
+  energy sampler then failed the bar on the coherent point (449 proposals over it in a unit test), from the Bessel
+  form factor's cancellation in float32; its series fixed it. Both rewrites are float32 only.
+  Analysis by `validation/compare_v.py` and `validation/compare_precision.py` at `f6c2487`.
+- **V0:** Gamma(A' -> chi_1 chi_2), the visible width and BR(pi0 -> gamma A') on a mass grid, the R ratio, the meson
+  and chi_2 -> l l chi_1 amplitudes and `d_decay_width_2` on a grid, the three-body widths (by stock's deterministic
+  `SimpsonCubature`, as stock's Monte Carlo widths cannot be compared value by value), and `Two_to_Two_Scatter`'s
+  recoil window, t, angle and the electron, nucleon and coherent dsigma in both directions, from stock's
+  `Inelastic_Dark_Matter` with its masses set directly (CI).
+
 ### V1 and V2 on a V100
 
 The five V sets rerun unchanged (same points, trials and seeds, frozen configs; commit `51d982f`, float64, stock
@@ -1243,6 +1373,13 @@ request, environment C1 in [test-environments.md](test-environments.md)):
   truncated exponential's mean); events (the vertex between
   entry and exit, the leptons on shell and conserving the scalar's four-momentum, the channel split); text output
   read back through the stock-event parser, HEPEVT; weighted and unweighted `se`; the refusals.
+- **Inelastic_Dark_Matter** (`test_idm.py`): the widths and the meson branching ratio against stock's smoke runs,
+  the deterministic width against `dblquad` over the Dalitz plot, the three-body kinematics and law, the recoil
+  windows (elastic limits, the inelastic threshold), the vectorised cross-section table and the gathered dsigma
+  against the scalar ones, the recoil sampler off a proton (no proposal over the bound, stock's law), `Ldet` of a
+  decaying particle (the sphere's `END_SET` exit), the float32 recoil angle against float64, the float32
+  kinetic-energy sampler off a proton and off carbon; smoke rates against stock, the candidates, the chi_2 chain;
+  text output read back through the stock-event parser, HEPEVT; the refusals.
 - **float32 electron kinematics** (`test_float32_electron.py`): EeTMax / E2fMax, sigma_tot, the angle and dsigma in
   float32 against float64 (own processes) for both models, within float32 rounding (near-empty windows and the run's
   own float32 mass allowed for); `test_dfloat.py`: two_sum and two_prod exact against float64 on 2e5 pairs, eager and
@@ -1256,18 +1393,20 @@ request, environment C1 in [test-environments.md](test-environments.md)):
 - **Split references:** the part cards differ from their reference card only in seed, samplesize and max_trials;
   their seeds are unique; the merge and the combination of the parts' logs.
 
-248 tests in all: in CI (`0dc8769`, CPU), 218 pass and 30 skip (those read stock run logs under `phase0/out` or need
-the V0 harness, which that job does not have), and the V0 job runs its 22 against the Linux stock dump.
+265 tests in all: in CI (`f6c2487`, CPU), 234 pass and 31 skip (those read stock run logs under `phase0/out` or need
+the V0 harness, which that job does not have), and the V0 job runs its 23 against the Linux stock dump.
 
 ## Not validated yet
 
 - the envelope sampler with off-shell decays or with `particle_list` (not run), and the brem envelope in float32;
-- off-shell eta decay in V1/V2 (only pi0 has reference points);
+- `Dark_Photon` off-shell eta decay in V1/V2 (only pi0 has reference points);
 - V2 of the parent histograms for `particle_list` (see [above](#particle_list));
 - signal channels other than `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent) and
   `Pion_Inelastic` (and its variants), `Inelastic_Nucleon_Scattering` (rate only: stock writes no events), and
-  models other than `Dark_Photon`, `Pseudoscalar_Mediator` and `Dark_Scalar` (`Inelastic_Dark_Matter`,
-  `Axion_Dark_Photon`);
+  models other than `Dark_Photon`, `Pseudoscalar_Mediator`, `Dark_Scalar` and `Inelastic_Dark_Matter`
+  (`Axion_Dark_Photon`);
 - `Pseudoscalar_Mediator` with signals other than `NCE_electron`, or with a mediator lighter than 2 m_chi (refused);
 - `Dark_Scalar` with the envelope sampler, offsets or timing cuts (refused), or with the corrected mu mu branching
-  ratio (`scalar.branching(stock=False)` exists, the pipeline does not use it).
+  ratio (`scalar.branching(stock=False)` exists, the pipeline does not use it);
+- `Inelastic_Dark_Matter` with the envelope sampler, offsets, timing cuts, `particle_list` or `V_decay` without
+  `proton_brem` (refused), or with several production channels in one card (not run).

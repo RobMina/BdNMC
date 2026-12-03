@@ -269,6 +269,11 @@ What the Dark_Photon brem channel does with `ptmin`/`ptmax`/`zmin`/`zmax` (found
   on-shell A' chain;
 - `V_decay`: bremsstrahlung rate with `proton_brem`, otherwise `POT` x `num_per_pot`; invalid brem limits stop the
   run.
+Its chi_2 width and the three-body meson branching ratio are plain Monte Carlo integrals (`RandomIntegrate2_adapt`,
+stopped when two estimates agree within 1 %), so the printed V_num differs by 0.1-1 % from run to run at the same
+card; the brem Vnum has no BR(A' -> chi_1 chi_2). A weighted `DM2_Signal_Decay` run can abort (exit 134): with no
+burn-in its pMax is 0, a candidate with a decay probability of ~5e-324 is accepted, and `generate_decay_time` gives
+up after 500 tries.
 
 **Pseudoscalar_Mediator** (`Pseudoscalar.cpp:63-107`): `Proton_Bremsstrahlung` only. Its `ptmax`/`z` limits are not
 checked: set them.
