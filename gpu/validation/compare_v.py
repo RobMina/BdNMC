@@ -53,6 +53,26 @@ def run_logs(stem, pattern, expected=None):
     return logs
 
 
+# stock bf45d75 SignalDecay_2: in a weighted run (no burn-in, pMax 0) every candidate with probability > 0 is accepted,
+# and one whose probability underflows (~5e-324, a slow chi_2) makes generate_decay_time miss [t1, t2] 500 times:
+# stock throws and the run ends there (Inelastic_Dark_Matter DM2_Signal_Decay, 2 of 8 replicas at 5e7 trials)
+STOCK_ABORT = "has failed 500 times due to numerical errors"
+
+
+def drop_aborted(logs):
+    """The finished runs of `logs` and those stock terminated with STOCK_ABORT; any other unfinished run raises."""
+    done, aborted = [], []
+    for p in logs:
+        text = p.read_text()
+        if SE.search(text):
+            done.append(p)
+        elif STOCK_ABORT in text:
+            aborted.append(p)
+        else:
+            raise ValueError(f"{p}: unfinished stock run")
+    return done, aborted
+
+
 def run_vnum(text):
     """A stock run's total Vnum: the sum of its channels' logged V_num."""
     return sum(float(x) for x in VNUM.findall(text))
@@ -289,7 +309,7 @@ def main():
                              "wall_s": res.get("wall_s")}
         base = stem.rsplit("_m", 1)[0]
         vnorm = res["vnum"] if v1c.get("normalise_by_vnum") else None
-        w_logs = run_logs(stem, runs["weighted"], runs.get("weighted_replicas"))
+        w_logs, w_aborted = drop_aborted(run_logs(stem, runs["weighted"], runs.get("weighted_replicas")))
         sw, sw_sig, nrep = stock_weighted(w_logs, vnorm)
         if stem in cfg.get("unweighted_dirs", {}):
             u_logs = [ROOT / cfg["unweighted_dirs"][stem] / "log.txt"]
@@ -304,6 +324,9 @@ def main():
                  "secondary_ok": abs(p1["se_weighted"] - su) <= max(0.01 * su, 2 * math.hypot(p1["sigma_weighted"], su_sig)),
                  "port_unweighted_vs_stock_weighted_pull":
                      (p1["se_unweighted"] - sw) / math.hypot(p1["sigma_unweighted"], sw_sig)}
+        if w_aborted:
+            point["stock_aborted"] = [str(p.parent.relative_to(ROOT)) for p in w_aborted]
+            print(f"{stem}: {len(w_aborted)} weighted replicas ended by stock's decay-time abort, {nrep} used")
         if vnorm is not None:
             point["vnum_check"] = vnum_check(w_logs + u_logs, res["vnum"], v1c)
             vnum_fails += [] if point["vnum_check"]["pass"] else [stem]
