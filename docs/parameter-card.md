@@ -275,6 +275,9 @@ checked: set them.
 
 **Dark_Scalar** (`Scalar_Mediator.cpp:89-124`): `proton_brem` only. Here it is a channel name, and it still needs
 a valid `production_distribution` (e.g. `proton_beam`).
+Its mu mu decay is given the e e branching ratio (`Scalar_Mediator.cpp:155`), so above 2 m_mu the summed lepton
+branching ratio that weighs the signal is 2 BR(ee). The rate is divided by the pp cross section at s = 2 m_p (E + 2 m_p),
+`beam_energy` taken as kinetic, while the brem kinematics take it as the total energy.
 
 ### Production distributions
 

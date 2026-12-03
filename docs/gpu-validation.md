@@ -7,7 +7,7 @@ G1 A100 node) are described in [test-environments.md](test-environments.md); thr
 **Status (2026-12-02).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
 `DecayDM` and off-shell `DecayDM_Off_Shell`, and proton bremsstrahlung (`V_decay` with `proton_brem`); sphere,
 cylinder and cuboid detectors; `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent), and `Pion_Inelastic` (with its
-charged and Delta_to_Gamma variants), and `Inelastic_Nucleon_Scattering` (rate only); the `Pseudoscalar_Mediator` model (proton brem, `NCE_electron`); one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
+charged and Delta_to_Gamma variants), and `Inelastic_Nucleon_Scattering` (rate only); the `Pseudoscalar_Mediator` model (proton brem, `NCE_electron`); the `Dark_Scalar` model (proton brem, `Scalar_Signal_Decay`); one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
 - **pi0, `parent_sampler="stock"`** (the default) passes V0, V1 and V2 on CPU (L1) and on an A100 (G1).
 - **pi0, `parent_sampler="envelope"`** is validated on G1 under a pre-declared repeat rule, after failing V2 once
   (see [below](#the-envelope-sampler)).
@@ -54,6 +54,9 @@ charged and Delta_to_Gamma variants), and `Inelastic_Nucleon_Scattering` (rate o
   stock build with one uninitialized variable set (stock `bf45d75` gives a NaN rate), on G2 in float64 at the first
   attempt, and in float32 and float32 against float64 after three float32 rewrites of its electron kinematics and
   cross section ([below](#pseudoscalar_mediator), 2026-12-02).
+- **Dark_Scalar** (proton brem of a Higgs-mixed scalar, decaying to e+e- or mu+mu- inside the detector) passes V1 and
+  V2 against stock `bf45d75` on G2 in float64 and float32, and float32 against float64, at the first attempt
+  ([below](#dark_scalar), 2026-12-02).
 - **Not validated yet:** the other signals and other models ([list](#not-validated-yet)).
 - **Event output** (text and HDF5) is tested for format and content ([Unit tests](#unit-tests)); it does not change
   the physics.
@@ -140,6 +143,10 @@ Measured on the reference sets (`phase0/bias_weighted.py`, `phase0/compare_long_
   only in `set_fit_parameters`, which nothing calls, so it is uninitialized: the rate is NaN and an unweighted run's
   burn-in never ends. The `Dark_Photon` brem does not use it. The Pseudoscalar_Mediator references come from a build
   with it set ([below](#pseudoscalar_mediator)).
+- **`Dark_Scalar` gives mu mu the e e branching ratio.** `Scalar_Mediator`'s mu mu channel is registered with
+  Gamma(S -> ee) / Gamma, so above the dimuon threshold the two lepton channels are equally likely and the summed
+  branching ratio is 2 BR(ee), not BR(ee) + BR(mu mu). The port keeps it (the mu mu share is 0.5 at every point
+  above threshold).
 - **BMPT's parent sampler has a run-length bias.** It keeps its own running maximum (10,000 burn-in draws), so
   early parents are spread too widely. 5e6-trial weighted runs come out 0.20 ± 0.07 % below an 8.6e7-trial run
   (-0.24, +0.11, -0.27, -0.24 % at the four masses).
@@ -960,6 +967,63 @@ against the detector.
   rule) and d2N, from a card read by stock's `Pseudoscalar` with `sppM` set on the harness's own `Proton_Brem`
   (CI).
 
+### Dark_Scalar
+
+`model Dark_Scalar` (stock `src/Scalar_Mediator.cpp`): a scalar S mixing with the Higgs, with couplings `epsilon_l`
+(leptons), `epsilon_q` (quarks) and `epsilon_W` (W loop in S -> gamma gamma; defaults to `epsilon_q`). It is made by
+proton bremsstrahlung (`production_channel proton_brem`, stock's `Generic_Bremsstrahlung` with the scalar's
+splitting function times a fit of the pp cross section at the reduced energy), and the signal is its decay inside the
+detector (`signal_channel Scalar_Signal_Decay`, stock's `SignalDecay_2`): the scalar is the candidate, accepted with
+the probability that it decays between its detector entry and exit times the summed lepton branching ratio, and the
+event carries the two leptons from the decay vertex.
+
+- **What the port accepts:** `production_distribution` `proton_beam`, `proton_brem` or `proton_brem_baryonic`, the
+  window keys `zmin`, `zmax`, `ptmin`, `ptmax`, stock parent sampler only; `min_scatter_energy` is the scalar's total
+  energy (`max_scatter_energy` and the angle cuts are read but `SignalDecay_2` does not use them). Refused: m_S <=
+  2 m_e, the envelope sampler, position offsets and timing cuts.
+- **Behaviours kept from stock:** the mu mu branching ratio ([above](#stock-behaviours-that-matter-for-the-comparison));
+  the rate's adaptive Simpson cubature (100 x 100, doubled until the change is below 1 %) divided by the pp cross
+  section at the beam energy taken as kinetic (s = 2 m_p (E + 2 m_p)), while the brem uses it as total; the brem's
+  running bar starts at 0 when `ptmin` is 0; each lepton is written only if its path in the detector is > 0 (always:
+  it starts inside).
+- **float32:** the decay probability exp(-t1/tau) - exp(-t2/tau) cancels for a long lifetime (the m_S 0.15 GeV point
+  has tau ~ 1e-5 s, so t/tau ~ 1e-7), and the decay time's inverse CDF with it. float32 uses exp(-t1/tau) (-expm1(-(t2 -
+  t1)/tau)) and t1 - tau log1p(u expm1(-(t2 - t1)/tau)); float64 keeps stock's forms for the probability.
+- **Frozen config** `gpu/validation/v_config_scalar.json` (`phase0/make_scalar_cards.py --freeze`, after the rate
+  probe, before the first comparison): V1 copied from `v_config.json`; V2 with the first lepton as `E_e`, `theta_e`,
+  the scalar as `E_chi`, `theta_chi`, the decay vertex, the second lepton's energy `E_l2` and the opening angle (the
+  parent variables would repeat the scalar and are dropped), plus the mu mu share as a pull (|pull| <= 3). All points
+  have epsilon_l = epsilon_q = 1e-4 and stock's default brem window z in [0.1, 0.9], pT <= 1 GeV unless listed.
+
+| Point | Beam, detector | Differs by |
+|---|---|---|
+| `he_scalar_brem_cuboid_m030` | 120 GeV, cuboid | m_S 0.3 GeV (e e and mu mu) |
+| `he_scalar_brem_cuboid_m015` | 120 GeV, cuboid | m_S 0.15 GeV, epsilon_l 1e-3 (e e only, long lifetime) |
+| `he_scalar_brem_heavy_cuboid_m100` | 120 GeV, cuboid | m_S 1 GeV (decay length tens to hundreds of metres) |
+| `mb_scalar_brem_m030` | 8.9 GeV, sphere | m_S 0.3 GeV |
+| `he_scalar_brem_window_cuboid_m030` | 120 GeV, cuboid | brem window z in [0.3, 0.7], pT in [0.1, 0.5] GeV |
+| `he_scalar_brem_cut_cuboid_m030` | 120 GeV, cuboid | `min_scatter_energy` 20 GeV (with the unused `max_scatter_energy` 50, `max_scatter_angle` 0.001) |
+
+- **Port runs:** 4e8 trials per 120 GeV point and 8e8 at 8.9 GeV, on G2 (the whole set in 610 s in float64, 511 s
+  in float32). **References:** 5e5 unweighted events per point in 4 or 8 parts and 8 weighted replicas, on C1 (stock
+  `bf45d75`, 82 runs).
+
+| Configuration | Env | Commit | V1: max \|pull\| / mean pull / chi2 p | V2: KS p / min p / max tail pull | Result |
+|---|---|---|---|---|---|
+| float64 | G2 | `f16abb3` | 2.22 / +0.34 / 0.21 | 0.30 / 0.012 / 1.59 | **pass** |
+| float32 | G2 | `f16abb3` | 1.29 / -0.22 / 0.84 | 0.59 / 0.014 / 1.64 | **pass** |
+| float32 against float64 | G2 | `f16abb3` | 2.08 / -0.58 / 0.094 | 0.80 / 0.018 / 2.12 | **pass** |
+
+- **float64:** port / stock weighted - 1 within -0.02 % and +0.02 % at the 120 GeV points and +0.16 % (pull +2.22)
+  at 8.9 GeV; the secondary (stock's unweighted rate) within -0.18 % and +0.33 %. The mu mu share agrees with stock
+  within 1.6 sigma (0.4992 to 0.5003 in stock, 0.5000 to 0.5003 in the port).
+- **float32:** within -0.03 % and +0.02 % of stock per point, and within -0.14 % and +0.02 % of float64 (largest
+  pulls -2.08 at m_S 0.15 GeV and -2.02 at 8.9 GeV). Analysis by `validation/compare_v.py` and
+  `validation/compare_precision.py` at `08c486e`.
+- **V0:** the widths (e e, mu mu, gamma gamma with its loop form factor) on a mass grid, the pp cross-section fit, the
+  brem density d2N on a 9 x 9 grid, the rate over two windows and the decay probability, from stock's
+  `Scalar_Mediator` and `Generic_Bremsstrahlung` (CI).
+
 ### V1 and V2 on a V100
 
 The five V sets rerun unchanged (same points, trials and seeds, frozen configs; commit `51d982f`, float64, stock
@@ -1174,6 +1238,11 @@ request, environment C1 in [test-environments.md](test-environments.md)):
   the float32 difference, the bar is dsigma's maximum), the brem rate against an adaptive integral, the window's
   refusals; events (both DM tested, momentum kept, the electron on shell and in its window, stock's probability);
   text output as the patched stock writes it, read back through the stock-event parser.
+- **Dark_Scalar** (`test_scalar.py`): the widths and branching ratios (stock's mu mu and the corrected one), the brem
+  rate against `dblquad`, the float32 decay probability against float64, the decay time (inside [t1, t2], with the
+  truncated exponential's mean); events (the vertex between
+  entry and exit, the leptons on shell and conserving the scalar's four-momentum, the channel split); text output
+  read back through the stock-event parser, HEPEVT; weighted and unweighted `se`; the refusals.
 - **float32 electron kinematics** (`test_float32_electron.py`): EeTMax / E2fMax, sigma_tot, the angle and dsigma in
   float32 against float64 (own processes) for both models, within float32 rounding (near-empty windows and the run's
   own float32 mass allowed for); `test_dfloat.py`: two_sum and two_prod exact against float64 on 2e5 pairs, eager and
@@ -1187,8 +1256,8 @@ request, environment C1 in [test-environments.md](test-environments.md)):
 - **Split references:** the part cards differ from their reference card only in seed, samplesize and max_trials;
   their seeds are unique; the merge and the combination of the parts' logs.
 
-237 tests in all: in CI (`771a7f9`, CPU), 208 pass and 29 skip (those read stock run logs under `phase0/out` or need
-the V0 harness, which that job does not have), and the V0 job runs its 21 against the Linux stock dump.
+248 tests in all: in CI (`0dc8769`, CPU), 218 pass and 30 skip (those read stock run logs under `phase0/out` or need
+the V0 harness, which that job does not have), and the V0 job runs its 22 against the Linux stock dump.
 
 ## Not validated yet
 
@@ -1197,6 +1266,8 @@ the V0 harness, which that job does not have), and the V0 job runs its 21 agains
 - V2 of the parent histograms for `particle_list` (see [above](#particle_list));
 - signal channels other than `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent) and
   `Pion_Inelastic` (and its variants), `Inelastic_Nucleon_Scattering` (rate only: stock writes no events), and
-  models other than `Dark_Photon` and `Pseudoscalar_Mediator` (`Dark_Scalar`, `Inelastic_Dark_Matter`,
+  models other than `Dark_Photon`, `Pseudoscalar_Mediator` and `Dark_Scalar` (`Inelastic_Dark_Matter`,
   `Axion_Dark_Photon`);
-- `Pseudoscalar_Mediator` with signals other than `NCE_electron`, or with a mediator lighter than 2 m_chi (refused).
+- `Pseudoscalar_Mediator` with signals other than `NCE_electron`, or with a mediator lighter than 2 m_chi (refused);
+- `Dark_Scalar` with the envelope sampler, offsets or timing cuts (refused), or with the corrected mu mu branching
+  ratio (`scalar.branching(stock=False)` exists, the pipeline does not use it).
