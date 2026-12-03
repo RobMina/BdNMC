@@ -2,8 +2,8 @@
 
 A ray is (origin, p): position = origin + t * p, with p the DM three-momentum. Each function returns
 (L, t_enter, t_exit): the path length in metres (0 for a miss) and the crossing parameters that stock stores in
-`Particle::crossing` (used by `Generate_Position`). DM is stable, so the `END_SET` branches never apply and are
-not ported.
+`Particle::crossing` (used by `Generate_Position`). The `END_SET` branches (a particle that decays on its way,
+Inelastic_Dark_Matter's chi_2) are `ldet_decaying`.
 """
 from dataclasses import dataclass
 import math
@@ -260,3 +260,19 @@ def ldet(det, origin, p):
     if isinstance(det, Cylinder):
         return ldet_cylinder(det, origin, p)
     raise TypeError(det)
+
+
+def ldet_decaying(det, origin, p, dec):
+    """Ldet of a particle with END_SET: it decays at path parameter `dec` (Particle::dec_time, position = origin +
+    dec * p). Stock's three shapes truncate differently (detector.cpp):
+    - cuboid: exit = dec when dec < exit; a miss when entry >= exit;
+    - cylinder: a miss when dec < entry, otherwise exit = dec (one crossing, a ray from inside: the exit);
+    - sphere: `Ldetexit = DM.END_SET` (true, 1) when dec < exit, so the exit becomes path parameter 1 (a stock bug,
+      kept): a particle decaying before its exit misses unless its entry is below 1.
+    Returns (L, t_enter, t_exit) as ldet, with the truncated exit."""
+    L, a, b = ldet(det, origin, p)
+    early = dec < b
+    b2 = jnp.where(early, 1.0 if isinstance(det, Sphere) else dec, b)
+    ok = (L > 0) & (b2 > a)
+    L2 = jnp.where(early, (b2 - a) * jnp.sqrt(_dot(p, p)), L)
+    return jnp.where(ok, L2, 0.0), jnp.where(ok, a, 0.0), jnp.where(ok, b2, 0.0)

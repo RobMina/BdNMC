@@ -42,6 +42,7 @@ import numpy as np
 
 from . import card as cardmod, rng
 from .constants import MASS_ELECTRON, MASS_ETA, MASS_NEUTRON, MASS_PION_NEUTRAL, MASS_PROTON, momega, mphi, mrho
+from .idm import IDM_KEYS
 from .pion_inelastic import MDELTA, SPECIES
 
 # Parent line per production channel as stock writes it (name, mass); None: no parent line (proton brem events
@@ -102,8 +103,10 @@ def target_masses(res, rows=None):
     return table[idx]
 HDF5_KEYS = ("block", "trial", "slot", "prob", "L", "dm", "electron", "recoil_dm", "vertex", "mediator", "parent",
              "crossing", "origin", "med_mass", "channel", "timing", "target", "delta", "nucleon",
-             "species", "lepton2", "decay_channel", "lepton_crossing")  # per accepted DM, after event and weight;
-# channel: index into the run's channels (attribute `channels`), cards with several production channels only
+             "species", "lepton2", "decay_channel", "lepton_crossing") + IDM_KEYS  # per accepted DM, after event
+# and weight;
+# channel: index into the run's channels (attribute `channels`), cards with several production channels only;
+# IDM_KEYS: Inelastic_Dark_Matter (idm.IDM_KEYS)
 
 
 def _channels(res):
@@ -143,8 +146,9 @@ def accepted_events(res):
         return np.arange(len(res["event"])), res["event"]
     c = res["candidates"]
     idx = np.nonzero(res["accepted_mask"])[0]
-    # (block, trial, slot) order as one key; rows come in block order, two trial-sorted runs per block (DM 1, DM 2)
-    key = (c["block"][idx].astype(np.int64) * rng.BLOCK + c["trial"][idx]) * 2 + (c["slot"][idx] >= rng.BLOCK)
+    # (block, trial, slot) order as one key; rows come in block order, one trial-sorted run per block and candidate
+    # slot (slot // BLOCK: DM 1, DM 2; Inelastic_Dark_Matter's idm.N_SLOTS in stock's list order)
+    key = (c["block"][idx].astype(np.int64) * rng.BLOCK + c["trial"][idx]) * 8 + c["slot"][idx] // rng.BLOCK
     order = idx[np.argsort(key, kind="stable")]
     if res.get("weighted"):
         return order, np.arange(1, len(order) + 1)
@@ -190,11 +194,16 @@ def _particle(name, p4, m, origin, end, cross=(0.0, 0.0)):
 
 def _model_report(card, fmt):
     """Model::Report: Kinetic_Mixing's m_V m_chi epsilon alpha_D, Pseudoscalar's m_a m_chi g_chi g_quark g_e,
-    Scalar_Mediator's m_S epsilon_q epsilon_l epsilon_W Gamma_S."""
+    Scalar_Mediator's m_S epsilon_q epsilon_l epsilon_W Gamma_S, Inelastic_Dark_Matter's m_A m_1 m_2 epsilon alpha_D
+    Gamma(chi_2) Gamma_A."""
     if card.model == "Dark_Scalar":
         from . import scalar
         m_s, eps_l, eps_q, eps_w = scalar.params(card)
         vals = (m_s, eps_q, eps_l, eps_w, scalar.s_width(m_s, eps_l, eps_q, eps_w))
+    elif card.model == "Inelastic_Dark_Matter":  # m_A m_1 m_2 epsilon alpha_D Gamma(chi_2) Gamma_A
+        from . import idm
+        md = idm.from_card(card)
+        vals = (md.mA, md.m1, md.m2, md.eps, md.alpha_d, md.dm2_width, md.wA)
     elif card.model == "Pseudoscalar_Mediator":
         vals = [card.get(k) for k in ("dark_mediator_mass", "dark_matter_mass", "g_chi", "g_quark",
                                       "g_pseudoscalar_electron")]
@@ -244,8 +253,9 @@ def write_text(res, path, summary_path=None, run=None):
             # weighted: stock prints the event's scatter probability (pMax, reset per DM) after the event number
             head = f"event {event[i]}" + (f" {_g10(c['prob'][r0])}" if res.get("weighted") else "")
             lines = [head + "\n"]
-            if card.model == "Dark_Scalar":
-                lines += _scalar_lines(c, rows[i:j], card)
+            if card.model in ("Dark_Scalar", "Inelastic_Dark_Matter"):
+                lines += (_scalar_lines(c, rows[i:j], card) if card.model == "Dark_Scalar" else
+                          _idm_lines(c, rows[i:j], chans, _idm_targets(card)))
                 lines.append(f"endevent {event[i]}\n\n")
                 f.write("".join(lines))
                 i = j
@@ -318,6 +328,115 @@ def _scalar_lines(c, rows, card):
         for (name, _), p4, cr in zip(SCALAR_LEPTONS[ch], (c["electron"][r], c["lepton2"][r]), (lc[:2], lc[2:])):
             if cr[1] > cr[0]:
                 out.append(_particle(name, p4, m_l, v, zero4, tuple(cr)))
+    return out
+
+
+# Inelastic_Dark_Matter's decay leptons by channel (0 e e, 1 mu mu): (name, PDG code) of l- and l+, for the
+# production chi_2's decay (DM2_*) and for a scattered chi_2's decay or DM2_Signal_Decay (Decay_*)
+IDM_CHAIN_LEPTONS = ((("DM2_Electron", 11), ("DM2_Positron", -11)), (("DM2_Muon", 13), ("DM2_Antimuon", -13)))
+IDM_DECAY_LEPTONS = ((("Decay_Electron", 11), ("Decay_Positron", -11)), (("Decay_Muon", 13), ("Decay_Antimuon", -13)))
+
+
+def _idm_targets(card):
+    """Inelastic_Dark_Matter's target recoil per scatter channel // 2 (idm.build_two_to_two's channel order, two
+    directions per target): (name, mass, PDG code); None for DM2_Signal_Decay."""
+    from . import idm
+    if card.signal_channel in idm.NCE_ELECTRON:
+        return (("Electron", MASS_ELECTRON, 11),)
+    if card.signal_channel in idm.NCE_NUCLEON:
+        if card.keymap.get("coherent") == "true":  # the atom: the material's name and its card mass
+            return tuple((m.name, m.mass, _nucleus_pdg(m.proton_number, m.proton_number + m.neutron_number))
+                         for m in card.materials)
+        return (("Proton", MASS_PROTON, 2212), ("Neutron", MASS_NEUTRON, 2112))
+    return None
+
+
+def _idm_lines(c, rows, chans, targets):
+    """An Inelastic_Dark_Matter event (the accepted candidates `rows` of one trial, in slot order) as stock's
+    particle list holds it (Two_Body_Decay_Gen and Three_Body_Decay_Gen push a recorded parent, then the products of
+    an unstable daughter, then the daughter, then the daughters that hit; a candidate that does not scatter is
+    erased):
+    - meson production: the meson (`Pi0`, `eta`) from (0, 0, 0, 0) to its decay point; on-shell, `Dark_Photon` from
+      there to its decay point;
+    - brem: `Dark_Photon` from (0, 0, 0, 0) to its decay point;
+    - the products of the chi_2's decay that hit (`DM2_Electron` `DM2_Positron`, or the muons, and the chain's chi_1
+      when it scatters), from the decay point, end zero;
+    - the second chi_2 entry when it scatters; `Dark_Matter_1` when it scatters (DM2_Signal_Decay from a meson: when it
+      hits); `Dark_Matter_2` when it scatters; off-shell, the `Photon` when it hits; on-shell, `Dark_Photon` again
+      (the unstable daughter that returned true is written a second time);
+    - after each scattered candidate (end: the interaction point), its `Recoil_Dark_Matter_<1|2>` and the target
+      recoil (`Electron`, `Proton`, `Neutron`, or the material), from the interaction point, end zero;
+    - at the end, in candidate order, the decay products of each scattered chi_2 that hit (`Decay_Electron`
+      `Decay_Positron` `Decay_Dark_Matter_1`, or the muons), or DM2_Signal_Decay's (the candidate's end is its decay
+      point)."""
+    from . import idm
+    zero4 = (0.0, 0.0, 0.0, 0.0)
+    r0 = rows[0]
+    info = chans[int(c["channel"][r0]) if "channel" in c else 0]["idm"]
+    m = {1: info["m1"], 2: info["m2"]}
+    mode = info["mode"]
+    out, tail = [], []
+    if mode != "brem":
+        out.append(_particle(info["meson"], c["parent"][r0], info["m_meson"], zero4, tuple(c["meson_end"][r0])))
+    if mode != "offshell":
+        out.append(_particle("Dark_Photon", c["mediator"][r0], info["mA"], tuple(c["meson_end"][r0]),
+                             tuple(c["aprime_end"][r0])))
+    ch = int(c["chain_channel"][r0])
+    if ch < 2:
+        for i, (name, _) in enumerate(IDM_CHAIN_LEPTONS[ch]):
+            if c["chain_hit"][r0][i]:
+                out.append(_particle(name, c[("chain_l1", "chain_l2")[i]][r0], idm.LEPTONS[ch],
+                                     tuple(c["chi2_end"][r0]), zero4, tuple(c["chain_crossing"][r0][2 * i:2 * i + 2])))
+    by_slot = {int(c["slot"][r]) // rng.BLOCK: r for r in rows}
+
+    def candidate(r):
+        s = int(c["dm_state"][r])
+        v = tuple(c["vertex"][r])
+        out.append(_particle(f"Dark_Matter_{s}", c["dm"][r], m[s], tuple(c["dm_origin"][r]), v,
+                             tuple(c["crossing"][r])))
+        if targets is None:  # DM2_Signal_Decay: the products go to the end of the list
+            tail.extend(_idm_decay(c, r, v, m[1]))
+            return
+        out.append(_particle(f"Recoil_Dark_Matter_{3 - s}", c["recoil_dm"][r], m[3 - s], v, zero4))
+        name, mass, _ = targets[int(c["target"][r]) // 2]
+        p4 = np.asarray(c["electron"][r], dtype=np.float64)
+        if mass > 1.0:  # a nucleus: its energy from the momentum (float32 cannot hold its T)
+            p4 = np.r_[recoil_energy(p4[1:], mass), p4[1:]]
+        out.append(_particle(name, p4, mass, v, zero4))
+        tail.extend(_idm_decay(c, r, tuple(c["recoil_end"][r]), m[1]))
+
+    for k in (0, 1):  # the chain's chi_1, the second chi_2 entry
+        if k in by_slot:
+            candidate(by_slot[k])
+    if idm.CHI1 in by_slot:
+        candidate(by_slot[idm.CHI1])
+    elif info["chi1"] == "hit" and c["chi_crossing"][r0][1] > c["chi_crossing"][r0][0]:
+        out.append(_particle("Dark_Matter_1", c["chi1"][r0], m[1], tuple(c["chi_origin"][r0]), zero4,
+                             tuple(c["chi_crossing"][r0][:2])))
+    if idm.CHI2 in by_slot:
+        candidate(by_slot[idm.CHI2])
+    if mode == "offshell" and c["photon_hit"][r0]:
+        out.append(_particle("Photon", c["photon"][r0], 0.0, tuple(c["chi_origin"][r0]), zero4,
+                             tuple(c["photon_crossing"][r0])))
+    if mode == "onshell":
+        out.append(out[1])
+    return out + tail
+
+
+def _idm_decay(c, r, vtx, m1):
+    """The lines of candidate row r's chi_2 decay products that hit (recoil_*), from `vtx`, end zero."""
+    from . import idm
+    ch = int(c["recoil_channel"][r])
+    if ch > 1:
+        return []
+    zero4 = (0.0, 0.0, 0.0, 0.0)
+    names = [n for n, _ in IDM_DECAY_LEPTONS[ch]] + ["Decay_Dark_Matter_1"]
+    masses = (idm.LEPTONS[ch], idm.LEPTONS[ch], m1)
+    hit, cross = c["recoil_hit"][r], c["recoil_crossing"][r]
+    out = []
+    for i, key in enumerate(("recoil_l1", "recoil_l2", "recoil_chi1")):
+        if hit[i]:
+            out.append(_particle(names[i], c[key][r], masses[i], vtx, zero4, tuple(cross[2 * i:2 * i + 2])))
     return out
 
 
@@ -402,6 +521,9 @@ def write_hepevt(res, path, origin=(0.0, 0.0, 0.0), rotation=None, length_unit="
     if card.model == "Dark_Scalar":
         return _scalar_hepevt(res, c, rows, event, path, origin, rotation, length_unit, time_unit, links,
                               per_interaction)
+    if card.model == "Inelastic_Dark_Matter":
+        return _idm_hepevt(res, c, rows, event, path, origin, rotation, length_unit, time_unit, dm_pdg, dm_status,
+                           links, per_interaction)
     targets = _targets(res) if "target" in c else None
     rot = np.eye(3) if rotation is None else np.asarray(rotation, dtype=float)
     vtx = np.asarray(c["vertex"], dtype=float)[rows]
@@ -467,4 +589,66 @@ def _scalar_hepevt(res, c, rows, event, path, origin, rotation, length_unit, tim
                 for (_, pdg), p, e in zip(SCALAR_LEPTONS[int(ch[r])], (p1[r], p2[r]), (l1[r, 0], l2[r, 0])):
                     lines.append(f"1 {pdg} {links} {g(p[0])} {g(p[1])} {g(p[2])} {g(e)} {g(m_l)} {x}\n")
             f.write("".join(lines))
+    return len(starts)
+
+
+def _idm_hepevt(res, c, rows, event, path, origin, rotation, length_unit, time_unit, dm_pdg, dm_status, links,
+                per_interaction):
+    """write_hepevt for Inelastic_Dark_Matter. Each accepted NCE scatter contributes its target recoil (status 1;
+    11, 2212, 2112 or the nucleus) and its outgoing DM (status `dm_status`, PDG `dm_pdg`) at the interaction point,
+    then, when the outgoing DM is a chi_2 that decays and a product hits the detector, the products that hit (the
+    leptons status 1, chi_1 as the DM) at the decay point. Each accepted DM2_Signal_Decay contributes the decay's
+    two leptons (status 1) and its chi_1 (as the DM) at the decay vertex."""
+    from . import idm
+    card = cardmod.parse_card(res["card"])
+    targets = _idm_targets(card)
+    md = idm.from_card(card)
+    m1, m2 = md.m1, md.m2
+    rot = np.eye(3) if rotation is None else np.asarray(rotation, dtype=float)
+    scale_x, scale_t = LENGTH_UNITS[length_unit], TIME_UNITS[time_unit]
+    o = np.asarray(origin, dtype=float)
+    g = "{:.10g}".format
+
+    def line(status, pdg, p4, mass, v):
+        p4 = np.asarray(p4, dtype=np.float64)
+        p = rot @ p4[1:]
+        x = rot @ (np.asarray(v[:3], dtype=float) - o) * scale_x
+        return (f"{status} {pdg} {links} {g(p[0])} {g(p[1])} {g(p[2])} {g(p4[0])} {g(mass)} "
+                f"{g(x[0])} {g(x[1])} {g(x[2])} {g(v[3] * scale_t)}\n")
+
+    def particles(r):
+        v = np.asarray(c["vertex"][r], dtype=float)
+        ch = int(c["recoil_channel"][r])
+        out = []
+        if targets is not None:
+            s = int(c["dm_state"][r])
+            _, mass, pdg = targets[int(c["target"][r]) // 2]
+            p4 = np.asarray(c["electron"][r], dtype=np.float64)
+            if mass > 1.0:
+                p4 = np.r_[recoil_energy(p4[1:], mass), p4[1:]]
+            out.append(line(1, pdg, p4, mass, v))
+            out.append(line(dm_status, dm_pdg, c["recoil_dm"][r], (m1, m2)[2 - s], v))
+            hit = np.asarray(c["recoil_hit"][r], bool)
+            if ch > 1 or not hit.any():
+                return out
+            v = np.asarray(c["recoil_end"][r], dtype=float)
+        else:
+            hit = np.ones(3, bool)
+        for i, key in enumerate(("recoil_l1", "recoil_l2", "recoil_chi1")):
+            if hit[i]:
+                if i < 2:
+                    out.append(line(1, IDM_DECAY_LEPTONS[ch][i][1], c[key][r], idm.LEPTONS[ch], v))
+                else:
+                    out.append(line(dm_status, dm_pdg, c[key][r], m1, v))
+        return out
+
+    if per_interaction:
+        starts = np.arange(len(event))
+    else:
+        starts = np.flatnonzero(np.r_[True, event[1:] != event[:-1]]) if len(event) else np.zeros(0, int)
+    ends = np.r_[starts[1:], len(event)]
+    with open(path, "w") as f:
+        for i, (a, b) in enumerate(zip(starts, ends)):
+            lines = [x for r in rows[a:b] for x in particles(r)]
+            f.write(f"{i} {len(lines)}\n" + "".join(lines))
     return len(starts)

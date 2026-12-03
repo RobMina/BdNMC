@@ -65,10 +65,11 @@ def test_batch_and_cap_do_not_change_results():
     assert len(a["prob"]) > 64
     # origin: particle_list and offsets only; med_mass: off-shell only; channel: cards with several channels only;
     # timing: cards with a timing_cut only; target: NCE_nucleon only; delta, nucleon, species: Pion_Inelastic only;
-    # lepton2, decay_channel, lepton_crossing: Dark_Scalar only
+    # lepton2, decay_channel, lepton_crossing: Dark_Scalar only; IDM_KEYS: Inelastic_Dark_Matter only
     assert a.keys() == b.keys() == set(pipeline.CANDIDATE_KEYS) - {"origin", "med_mass", "channel", "timing", "target",
                                                                   "delta", "nucleon", "species", "lepton2",
-                                                                  "decay_channel", "lepton_crossing"}
+                                                                  "decay_channel", "lepton_crossing",
+                                                                  *pipeline.IDM_KEYS}
     for k in a:
         np.testing.assert_array_equal(a[k], b[k], err_msg=k)
 

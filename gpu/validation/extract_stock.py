@@ -12,6 +12,11 @@ Dark_Scalar writes `Dark_Scalar` (kept as both the DM and the parent) and its de
 `Decay_Positron` or `Decay_Muon` and `Decay_Antimuon`, each when its path in the detector is > 0: the first in the
 `electron` array, the second in `lepton2`, the first's name in `lepton_name`; the vertex is the leptons' origin
 (the decay point). A scalar whose two leptons are not both written is an error.
+Inelastic_Dark_Matter (lines `Dark_Matter_1`/`Dark_Matter_2`; extract_idm): NCE writes each scattered DM followed by
+its `Recoil_Dark_Matter_<1|2>` and target (`Electron`, `Proton`, `Neutron` or the material); the parent is the event's
+`Pi0` or `eta` line, or its first `Dark_Photon` line (brem). DM2_Signal_Decay writes the decayed `Dark_Matter_2`
+(end: its decay point) and, at the end of the event, its products that hit (`Decay_Electron` `Decay_Positron`
+`Decay_Dark_Matter_1`, or the muons); a `Dark_Matter_1` without a recoil after it is not a candidate (skipped).
 Particle line: name E px py pz m x0 y0 z0 t0 x1 y1 z1 t1 KE p*c0 p*c1 (Particle::report).
 Usage: extract_stock.py <events.dat> <out.npz>
 """
@@ -86,15 +91,89 @@ def extract(path):
     return out
 
 
+IDM_DECAY = {"Decay_Electron": 0, "Decay_Muon": 0, "Decay_Positron": 1, "Decay_Antimuon": 1,
+             "Decay_Dark_Matter_1": 2}
+
+
+def _p4(tok):
+    return [float(x) for x in tok[1:5]]
+
+
+def extract_idm(path):
+    """Inelastic_Dark_Matter events. NCE: per scattered DM its four-momentum (`dm`), state (`dm_state` 1 or 2),
+    origin (`dm_origin`), interaction point (`vertex`, the DM's end), target recoil (`electron`, its name in
+    `target_name`), outgoing DM (`recoil_dm`) and the event's parent. DM2_Signal_Decay: per decayed chi_2 the same
+    `dm`, `dm_origin`, `vertex` (its decay point) and parent, and its products (`electron` l-, `lepton2` l+,
+    `recoil_dm` chi_1; NaN when not written, `product_hit` which were) with the lepton's name in `lepton_name`
+    (empty when neither lepton hit)."""
+    events, cur = [], None
+    with open(path) as f:
+        for line in f:
+            if line.startswith("event "):
+                cur = []
+                events.append(cur)
+            elif line.startswith(("Run ", "endevent", " Summary")) or not line.strip() or cur is None:
+                continue
+            else:
+                cur.append(line.split())
+    rows = {k: [] for k in ("dm", "dm_state", "dm_origin", "vertex", "parent", "electron", "recoil_dm", "lepton2",
+                            "target_name", "product_hit", "lepton_name")}
+    nan4 = [np.nan] * 4
+    for ev in events:
+        names = [t[0] for t in ev]
+        parent = next((_p4(t) for t in ev if t[0] in ("Pi0", "eta", "Dark_Photon")), None)
+        if parent is None:
+            raise ValueError(f"{path}: an event without a Pi0, eta or Dark_Photon line")
+        decays = [t for t in ev if t[0] in IDM_DECAY]
+        nce = any(n.startswith("Recoil_Dark_Matter_") for n in names)
+        n_dm2 = 0
+        for i, t in enumerate(ev):
+            if not t[0].startswith("Dark_Matter_"):
+                continue
+            state = int(t[0][-1])
+            scattered = i + 1 < len(ev) and ev[i + 1][0] == f"Recoil_Dark_Matter_{3 - state}"
+            if nce and not scattered:
+                raise ValueError(f"{path}: {t[0]} without its recoil in an NCE event")
+            if not nce and state == 1:
+                continue  # DM2_Signal_Decay's chi_1 that hits: not a candidate
+            rows["dm"].append(_p4(t))
+            rows["dm_state"].append(state)
+            rows["dm_origin"].append([float(x) for x in t[6:10]])
+            rows["vertex"].append([float(x) for x in t[10:14]])
+            rows["parent"].append(parent)
+            if nce:
+                rows["recoil_dm"].append(_p4(ev[i + 1]))
+                rows["electron"].append(_p4(ev[i + 2]))
+                rows["target_name"].append(ev[i + 2][0])
+                continue
+            n_dm2 += 1
+            prods, hit = [nan4, nan4, nan4], [False] * 3
+            for d in decays:
+                prods[IDM_DECAY[d[0]]], hit[IDM_DECAY[d[0]]] = _p4(d), True
+            rows["electron"].append(prods[0])
+            rows["lepton2"].append(prods[1])
+            rows["recoil_dm"].append(prods[2])
+            rows["product_hit"].append(hit)
+            rows["lepton_name"].append(next((d[0] for d in decays if IDM_DECAY[d[0]] == 0), ""))
+        if not nce and n_dm2 != 1:
+            raise ValueError(f"{path}: a DM2_Signal_Decay event with {n_dm2} decayed Dark_Matter_2 lines")
+    return {k: np.array(v) for k, v in rows.items() if v}
+
+
+def is_idm(path):
+    with open(path) as f:
+        return any(line.startswith("Dark_Matter_") for line in f)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("events", type=Path)
     ap.add_argument("out", type=Path)
     args = ap.parse_args()
-    d = extract(args.events)
+    d = extract_idm(args.events) if is_idm(args.events) else extract(args.events)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     np.savez(args.out, **d)
-    print(f"{args.out}: {len(d['electron'])} electrons")
+    print(f"{args.out}: {len(d['electron'])} rows")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,11 @@ unweighted run directory when that is not phase0/out/ref/<stem>/O2. --stock-dir 
 another directory (a repeat reference) and --points runs a subset; V1 and the overall verdicts then cover only those
 points, so such a result is not a V1/V2 verdict of the config. A config's "stock_runs" moves the stock run directories
 (DEFAULT_RUNS), for example to split reference parts run on another machine.
+A config whose V1 has "normalise_by_vnum" true (Inelastic_Dark_Matter, whose stock Vnum comes from a Monte Carlo
+width integral that differs by up to ~1 % from run to run) compares se / Vnum: each stock run's se is divided by its
+own logged Vnum and multiplied by the port's (deterministic) Vnum, and the port's Vnum is checked against the mean of
+the stock runs' Vnum separately ("vnum_check"; V1 also needs its pull within "vnum_max_abs_pull", or, when every
+stock run logs the same Vnum, a relative difference within "vnum_rtol").
 """
 import argparse
 import hashlib
@@ -36,6 +41,7 @@ DEFAULT_RUNS = {"unweighted": "phase0/out/ref/{stem}/O2", "weighted": "phase0/ou
 SE = re.compile(r"^Predicted number of signal events = (\S+)", re.M)
 ACC = re.compile(r" Events: (\S+) V_num: ", re.M)
 TRIALS = re.compile(r"^Number of trials = (\d+)", re.M)
+VNUM = re.compile(r" Events: \S+ V_num: (\S+)", re.M)
 
 
 # --- V1 ------------------------------------------------------------------------------------------------------------
@@ -47,25 +53,49 @@ def run_logs(stem, pattern, expected=None):
     return logs
 
 
-def stock_unweighted(logs):
+def run_vnum(text):
+    """A stock run's total Vnum: the sum of its channels' logged V_num."""
+    return sum(float(x) for x in VNUM.findall(text))
+
+
+def stock_unweighted(logs, vnum=None):
     """se of one unweighted run, or of split parts (each with its own seed and pMax): the trial-weighted mean of the
-    parts' se; sigma = se / sqrt(accepted events of all parts)."""
+    parts' se; sigma = se / sqrt(accepted events of all parts). With `vnum` each part's se is scaled to it (se / the
+    part's own Vnum x vnum)."""
     trials = se_trials = acc = 0.0
     for p in logs:
         text = p.read_text()
         n = int(TRIALS.search(text).group(1))
         trials += n
-        se_trials += n * float(SE.search(text).group(1))
+        se_trials += n * float(SE.search(text).group(1)) * (1.0 if vnum is None else vnum / run_vnum(text))
         acc += sum(float(x) for x in ACC.findall(text))
     se = se_trials / trials
     return se, se / math.sqrt(acc)
 
 
-def stock_weighted(logs):
-    ses = [float(SE.search(p.read_text()).group(1)) for p in logs]
+def stock_weighted(logs, vnum=None):
+    """The replicas' mean se and its error (stdev / sqrt(n)); with `vnum` each replica's se is scaled to it."""
+    texts = [p.read_text() for p in logs]
+    ses = [float(SE.search(t).group(1)) * (1.0 if vnum is None else vnum / run_vnum(t)) for t in texts]
     if len(ses) < 2:
         raise ValueError(f"{len(ses)} weighted replicas")
     return statistics.fmean(ses), statistics.stdev(ses) / math.sqrt(len(ses)), len(ses)
+
+
+def vnum_check(logs, port_vnum, v1c):
+    """The port's Vnum against the stock runs' logged Vnum (mean, stdev / sqrt(n)): a pull, or, when every run logs
+    the same Vnum (a deterministic production rate), the relative difference."""
+    vs = [run_vnum(p.read_text()) for p in logs]
+    mean = statistics.fmean(vs)
+    sig = statistics.stdev(vs) / math.sqrt(len(vs)) if len(vs) > 1 else 0.0
+    rel = port_vnum / mean - 1
+    out = {"port": port_vnum, "stock_mean": mean, "stock_sigma": sig, "n": len(vs), "rel_diff": rel}
+    if sig > 0:
+        out["pull"] = (port_vnum - mean) / sig
+        out["pass"] = bool(abs(out["pull"]) <= v1c["vnum_max_abs_pull"])
+    else:
+        out["pass"] = bool(abs(rel) <= v1c["vnum_rtol"])
+    return out
 
 
 def port_v1(res):
@@ -124,12 +154,13 @@ def variables(electron, dm, parent, vertex, mass=None, lepton2=None):
     return out
 
 
-def channel_fraction(stock_names, port_channel, w):
-    """Dark_Scalar's mu mu fraction: stock's share of `Decay_Muon` events (binomial) against the port's weighted share
-    (its variance from the weights), and their pull."""
+def channel_fraction(stock_names, port_channel, w, stock_label="Decay_Muon", port_label=1):
+    """A category's share: stock's share of rows labelled `stock_label` (binomial) against the port's weighted share
+    of rows labelled `port_label` (its variance from the weights), and their pull. Dark_Scalar: the mu mu share;
+    Inelastic_Dark_Matter: the chi_2 share of the scattered DM and the neutron (or second material) share."""
     n = len(stock_names)
-    fs = float(np.mean(np.asarray(stock_names) == "Decay_Muon")) if n else 0.0
-    mu = np.asarray(port_channel) == 1
+    fs = float(np.mean(np.asarray(stock_names) == stock_label)) if n else 0.0
+    mu = np.asarray(port_channel) == port_label
     fp = float(w[mu].sum() / w.sum())
     var_p = float(np.sum(w * w * (mu - fp) ** 2) / w.sum() ** 2)
     sig = math.sqrt(fs * (1 - fs) / max(n, 1) + var_p)
@@ -189,11 +220,35 @@ def v2_tests(vs, vp, w, v2c):
 def stock_target_masses(xs, card_path):
     """Each stock row's target mass from its recoil line's name (`target_name`, nucleon signals), with the masses
     stock uses: the card's material mass (coherent) or the nucleon's; None for an electron sample."""
-    if "target_name" not in xs.files:
+    if "target_name" not in xs.files or set(map(str, xs["target_name"])) <= {"Electron"}:
         return None
     card = cardmod.parse_card(card_path)
-    table = {"proton": MASS_PROTON, "neutron": MASS_NEUTRON} | {m.name: m.mass for m in card.materials}
+    table = ({"proton": MASS_PROTON, "neutron": MASS_NEUTRON, "Proton": MASS_PROTON, "Neutron": MASS_NEUTRON}
+             | {m.name: m.mass for m in card.materials})
     return np.array([table[str(n)] for n in xs["target_name"]])
+
+
+def idm_target_masses(res, live):
+    """Inelastic_Dark_Matter: each live row's target mass (target = scatter channel, two directions per target);
+    None for an electron target or DM2_Signal_Decay."""
+    card = cardmod.parse_card(res["card"])
+    targets = output._idm_targets(card)
+    if targets is None or targets[0][0] == "Electron":
+        return None
+    return np.array([t[1] for t in targets])[res["candidates"]["target"][live] // 2]
+
+
+def idm_fractions(xs, res, live, w, card_path):
+    """Inelastic_Dark_Matter's category pulls: the chi_2 share of the scattered (or decayed) DM, and for NCE_nucleon
+    the share of the second target (neutron, or the second material)."""
+    c = res["candidates"]
+    out = {}
+    if len(set(map(int, xs["dm_state"]))) > 1 or len(set(map(int, c["dm_state"][live]))) > 1:
+        out["chi2_fraction"] = channel_fraction(xs["dm_state"], c["dm_state"][live], w, 2, 2)
+    targets = output._idm_targets(cardmod.parse_card(card_path))
+    if targets is not None and len(targets) > 1:
+        out["target_fraction"] = channel_fraction(xs["target_name"], c["target"][live] // 2, w, targets[1][0], 1)
+    return out
 
 
 def port_v2_sample(res):
@@ -202,7 +257,7 @@ def port_v2_sample(res):
     w = c["prob"][live].astype(np.float64)  # histogram sums in float64 also for a float32 run
     if len(res.get("channels", ())) > 1:
         w = w * pipeline.channel_scale(res, np.flatnonzero(live))  # rows of different channels, each at its own scale
-    mass = output.target_masses(res, np.flatnonzero(live))
+    mass = output.target_masses(res, np.flatnonzero(live)) if "dm_state" not in c else idm_target_masses(res, live)
     l2 = c["lepton2"][live] if "lepton2" in c else None
     return variables(c["electron"][live], c["dm"][live], c["parent"][live], c["vertex"][live], mass, l2), w
 
@@ -225,7 +280,7 @@ def main():
            "port_dir": str(args.port_dir), "stock_dir": str(args.stock_dir), "points": {}}
     if args.points:
         out["subset"] = points
-    pulls, pvals, tails, fails = [], [], [], []
+    pulls, pvals, tails, fails, vnum_fails = [], [], [], [], []
     for stem in points:
         res = pipeline.merge(shards.load_all((args.port_dir / stem).glob("shard*.npz")))
         if res["trials"] != res["n_trials"]:
@@ -233,11 +288,14 @@ def main():
         p1 = port_v1(res) | {"backend": res.get("backend", "cpu"), "device": res.get("device"),
                              "wall_s": res.get("wall_s")}
         base = stem.rsplit("_m", 1)[0]
-        sw, sw_sig, nrep = stock_weighted(run_logs(stem, runs["weighted"], runs.get("weighted_replicas")))
+        vnorm = res["vnum"] if v1c.get("normalise_by_vnum") else None
+        w_logs = run_logs(stem, runs["weighted"], runs.get("weighted_replicas"))
+        sw, sw_sig, nrep = stock_weighted(w_logs, vnorm)
         if stem in cfg.get("unweighted_dirs", {}):
-            su, su_sig = stock_unweighted([ROOT / cfg["unweighted_dirs"][stem] / "log.txt"])
+            u_logs = [ROOT / cfg["unweighted_dirs"][stem] / "log.txt"]
         else:
-            su, su_sig = stock_unweighted(run_logs(stem, runs["unweighted"], runs.get("unweighted_parts", {}).get(base, 1)))
+            u_logs = run_logs(stem, runs["unweighted"], runs.get("unweighted_parts", {}).get(base, 1))
+        su, su_sig = stock_unweighted(u_logs, vnorm)
         pull = (p1["se_weighted"] - sw) / math.hypot(p1["sigma_weighted"], sw_sig)
         pulls.append(pull)
         point = {"port": p1, "stock_weighted": [sw, sw_sig, nrep], "stock_unweighted": [su, su_sig],
@@ -246,6 +304,9 @@ def main():
                  "secondary_ok": abs(p1["se_weighted"] - su) <= max(0.01 * su, 2 * math.hypot(p1["sigma_weighted"], su_sig)),
                  "port_unweighted_vs_stock_weighted_pull":
                      (p1["se_unweighted"] - sw) / math.hypot(p1["sigma_unweighted"], sw_sig)}
+        if vnorm is not None:
+            point["vnum_check"] = vnum_check(w_logs + u_logs, res["vnum"], v1c)
+            vnum_fails += [] if point["vnum_check"]["pass"] else [stem]
         if v2c is None:  # V2 not applicable (stock writes no events for this signal): V1 and the secondary only
             out["points"][stem] = point | {"V2": {}, "tails": {}}
             print(f"{stem}: port se_w {p1['se_weighted']:.5g} ± {p1['sigma_weighted']:.2g}, stock se_w {sw:.5g} ± "
@@ -256,10 +317,15 @@ def main():
                        stock_target_masses(xs_all, ROOT / "phase0" / "cards" / "ref" / f"{stem}.dat"),
                        xs_all["lepton2"] if "lepton2" in xs_all.files else None)
         vp, w = port_v2_sample(res)
-        hist, tl = v2_tests(vs, vp, w, v2c)
-        if "channel_fraction" in v2c:  # Dark_Scalar's mu mu share, a tail-like pull
-            c = res["candidates"]
-            live = c["ang_ok"] & (c["prob"] > 0)
+        v2p = v2c
+        if "variables_dm2_decay" in v2c and "lepton2" in xs_all.files:  # Inelastic_Dark_Matter's DM2_Signal_Decay
+            v2p = v2c | {"variables": v2c["variables_dm2_decay"]}
+        hist, tl = v2_tests(vs, vp, w, v2p)
+        c = res["candidates"]
+        live = c["ang_ok"] & (c["prob"] > 0)
+        if "dm_state" in c:  # Inelastic_Dark_Matter: the chi_2 and second-target shares, tail-like pulls
+            tl |= idm_fractions(xs_all, res, live, w, ROOT / "phase0" / "cards" / "ref" / f"{stem}.dat")
+        elif "channel_fraction" in v2c:  # Dark_Scalar's mu mu share, a tail-like pull
             tl["channel_fraction"] = channel_fraction(xs_all["lepton_name"], c["decay_channel"][live], w)
         for name, h in hist.items():
             if "fail" in h:
@@ -277,7 +343,9 @@ def main():
           "chi2": chi2, "ndf": n, "chi2_p": float(stats.chi2.sf(chi2, n))}
     v1["pass"] = bool(v1["max_abs_pull"] <= v1c["max_abs_pull_per_point"]
                   and abs(v1["mean_pull"]) * math.sqrt(n) <= v1c["max_abs_mean_pull_times_sqrt_n"]
-                  and v1["chi2_p"] >= v1c["min_chi2_p_value_over_points"])
+                  and v1["chi2_p"] >= v1c["min_chi2_p_value_over_points"] and not vnum_fails)
+    if v1c.get("normalise_by_vnum"):
+        v1["vnum_failed"] = vnum_fails
     if v2c is None:
         v2 = {"applicable": False, "pass": None, "note": NOTE}
     else:

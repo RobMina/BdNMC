@@ -445,3 +445,52 @@ def test_scalar(dump):
     t1, t2, tau = (jnp.asarray(d[:, k]) for k in range(3))
     # exp(-t2 / tau) - exp(-t1 / tau) cancels for (t2 - t1) << tau: condition ~ tau / (t2 - t1)
     close(scalar.decay_probability(t1, t2, tau), d[:, 3], np.maximum(1.0, d[:, 2] / (d[:, 1] - d[:, 0])))
+
+
+def test_idm(dump):
+    if "idm_model" not in dump:
+        pytest.skip("v0_dump.txt predates the Inelastic_Dark_Matter entries (rebuild the harness)")
+    from bdnmc_jax import idm
+    from bdnmc_jax.constants import MASS_NEUTRON, MASS_PION_NEUTRAL, MASS_PROTON, brpi0to2gamma
+    mA, m1, m2, eps, ad, wA = dump["idm_model"][0]
+    assert idm.gamma_a_to_dm1_dm2(mA, m1, m2, ad) + idm.gamma_v_to_visible(mA, eps) == pytest.approx(wA, rel=1e-12)
+    for mA_, a, b, g, vis, br in dump["idm_gamma"]:
+        close(idm.gamma_a_to_dm1_dm2(mA_, a, b, 0.1), g)
+        close(idm.gamma_v_to_visible(mA_, 1e-3), vis)
+        close(idm.br_meson_to_v_gamma(MASS_PION_NEUTRAL, brpi0to2gamma, mA_, 1e-3), br)
+    r = dump["idm_rratio"]
+    close([idm.rratio(x) for x in r[:, 0]], r[:, 1])
+    amps = {0: idm.meson_amp2, 1: idm.dm2_amp2, 2: idm.dm2_amp2}
+    for k, m0, a, b, c3, m12, c, m23s, amp, dw in dump["idm_threebody"]:
+        k = int(k)
+        f = lambda s12, s23: amps[k](s12, s23, m0, a, b, c3, mA, wA, ad, eps)  # noqa: E731
+        close(idm.cos_to_m23s(m12 * m12, c, m0, a, b, c3), m23s, 1e3)
+        close(f(m12 * m12, m23s), amp, 1e4)  # the amplitudes are sums of terms of both signs
+        close(idm.d_width(f, np.array(m12), np.array(c), m0, a, b, c3), dw, 1e4)
+    w = {}
+    for k, P, m0, a, b, c3, val in dump["idm_width"]:
+        w.setdefault(int(k), {})[int(P)] = (m0, a, b, c3, val)
+    for k, by_p in w.items():
+        m0, a, b, c3, s1000 = by_p[1000]
+        s500 = by_p[500][4]
+        f = lambda s12, s23: amps[k](s12, s23, m0, a, b, c3, mA, wA, ad, eps)  # noqa: E731
+        got = idm.integrate_width(f, m0, a, b, c3, breaks=idm._peak_breaks(mA, wA) if k == 0 else ())
+        # Simpson in cos is exact (|M|^2 is quadratic in cos); in m12 its error is below its own refinement step
+        assert got == pytest.approx(s1000, rel=10 * abs(s500 - s1000) / s1000 + 1e-10), (k, got, s1000, s500)
+    tm = (Me, MASS_PROTON, MASS_NEUTRON, 11.2593)
+    for k, d, E1, lo, hi in dump["idm_e4"]:
+        mi, mo, mt = (m2, m1, tm[int(k)]) if d else (m1, m2, tm[int(k)])
+        glo, ghi = idm.e4_window(E1, mi, mt, mo, mt, xp=np)
+        close(glo, lo, 1e8)  # E4 = (m2^2 + m4^2 - t) / 2 m2: t cancels against 2 m^2 near threshold
+        close(ghi, hi, 1e8)
+    for k, d, E1, E4, ds, th in dump["idm_dsigma"]:
+        k = int(k)
+        mi, mo, mt = (m2, m1, tm[k]) if d else (m1, m2, tm[k])
+        if k == 0:
+            got = idm.dsigma_e(E1, E4, mi, mo, mA, ad, eps)
+        elif k == 3:
+            got = idm.dsigma_coherent(E1, E4, mi, mo, 12.0, 6.0, mt, mA, ad, eps)
+        else:
+            got = idm.dsigma_n(E1, E4, mi, mo, mt, k == 2, mA, ad, eps)
+        close(got, ds, 1e8)
+        close(float(idm.theta_from_e4(E1, E4, mi, mt, mo, mt)), th, 1e8)

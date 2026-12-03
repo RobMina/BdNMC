@@ -13,6 +13,7 @@
 #include "Parameter.h"
 #include "Integrator.h"
 #include "minimization.h"
+#include "decay.h"
 #include "../BdNMC_LANL/src/DMNscattering.h"
 #include "../BdNMC_LANL/src/DMNscattering_Baryonic.h"
 #include <functional>
@@ -485,6 +486,102 @@ int main() {
                                         decay_probability(t1, t1 + dt, tau));
                         }
             }
+        }
+    }
+    // Inelastic_Dark_Matter (model read from BDNMC_V0_IDM_CARD, default ../gpu/phase0/cards/smoke/idm_pi0_dm2decay.dat;
+    // its masses and couplings set directly, not through Set_Model_Parameters, whose chi_2 widths are Monte Carlo
+    // integrals): Gamma(A' -> chi_1 chi_2), Gamma_V_to_visible, RRATIO and brpi0toVgamma on mass grids; the meson and
+    // chi_2 -> l l chi_1 amplitudes and d_decay_width_2 on a (m12, cos) grid; the widths as 8 pi^2 x SimpsonCubature
+    // (deterministic); Two_to_Two's E4 window, t and theta; the e, nucleon and coherent dsigma in both directions
+    {
+        const char *cp = std::getenv("BDNMC_V0_IDM_CARD");
+        std::string card = cp ? cp : "../gpu/phase0/cards/smoke/idm_pi0_dm2decay.dat";
+        std::ifstream ifs(card);
+        if (!ifs.good()) {
+            std::fprintf(stderr, "v0_dump: %s not found, its idm_* entries skipped\n", card.c_str());
+        } else {
+            using namespace std::placeholders;
+            std::streambuf *out = std::cout.rdbuf(nullptr);
+            Parameter par(ifs);
+            Inelastic_Dark_Matter im(par);
+            std::cout.rdbuf(out);
+            im.mass_dp = 0.1, im.mass_dm1 = 0.005, im.mass_dm2 = 0.03, im.epsilon = 1e-3, im.alpha_D = 0.1;
+            im.Awidth = Inelastic_DM::Gamma_A_to_dm1_dm2(im.mass_dp, im.mass_dm1, im.mass_dm2, im.alpha_D)
+                        + Gamma_V_to_visible(im.mass_dp, im.epsilon);
+            std::printf("idm_model %.17g %.17g %.17g %.17g %.17g %.17g\n", im.mass_dp, im.mass_dm1, im.mass_dm2,
+                        im.epsilon, im.alpha_D, im.Awidth);
+            for (double mA : {0.011, 0.03, 0.1, 0.3, 0.6, 0.77, 0.8, 1.02, 1.5, 3.0})
+                for (double m1 : {0.001, 0.005, 0.05})
+                    for (double dm : {0.0005, 0.003, 0.03}) {
+                        double m2 = m1 + dm;
+                        std::printf("idm_gamma %.17g %.17g %.17g %.17g %.17g %.17g\n", mA, m1, m2,
+                                    Inelastic_DM::Gamma_A_to_dm1_dm2(mA, m1, m2, 0.1), Gamma_V_to_visible(mA, 1e-3),
+                                    brpi0toVgamma(mA, 0, 1e-3, 0.1));
+                    }
+            for (int i = 0; i <= 60; i++) {
+                double mv = 0.2 + 0.05 * i;
+                std::printf("idm_rratio %.17g %.17g\n", mv, RRATIO(mv));
+            }
+            // three-body: (m0, m1, m2, m3) and the amplitude: 0 the pi0 meson amplitude (chi_1 chi_2 gamma), 1 chi_2 ->
+            // e e chi_1, 2 chi_2 -> mu mu chi_1 (a heavier chi_2)
+            struct TB { int amp; double m0, m1, m2, m3; };
+            const TB tbs[] = {{0, MASS_PION_NEUTRAL, im.mass_dm1, im.mass_dm2, 0.0},
+                              {1, im.mass_dm2, MASS_ELECTRON, MASS_ELECTRON, im.mass_dm1},
+                              {2, 0.4, MASS_MUON, MASS_MUON, im.mass_dm1}};
+            for (const TB &tb : tbs) {
+                std::function<double(double, double, double, double, double, double)> a6;
+                if (tb.amp == 0)
+                    a6 = std::bind(&Inelastic_Dark_Matter::meson_decay_amplitude2, &im, _1, _2, _3, _4, _5, _6);
+                else
+                    a6 = std::bind(&Inelastic_Dark_Matter::Amplitude2_dm2_to_lepton_lepton_dm1, &im, _1, _2, _3, _4,
+                                   _5, _6);
+                for (int i = 1; i < 24; i++)
+                    for (int j = 0; j <= 8; j++) {
+                        double m12 = tb.m1 + tb.m2 + (tb.m0 - tb.m3 - tb.m1 - tb.m2) * i / 24.0;
+                        double c = -1.0 + 0.25 * j;
+                        double m23s = Three_Body_Decay_Space::Cos_Theta_to_m23s(m12 * m12, c, tb.m0, tb.m1, tb.m2, tb.m3);
+                        std::printf("idm_threebody %d %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", tb.amp,
+                                    tb.m0, tb.m1, tb.m2, tb.m3, m12, c, m23s, a6(m12 * m12, m23s, tb.m0, tb.m1, tb.m2, tb.m3),
+                                    Three_Body_Decay_Space::d_decay_width_2(a6, m12, c, tb.m0, tb.m1, tb.m2, tb.m3));
+                    }
+                std::function<double(double, double)> d2 = [&](double m12, double c) {
+                    return Three_Body_Decay_Space::d_decay_width_2(a6, m12, c, tb.m0, tb.m1, tb.m2, tb.m3);
+                };
+                for (int P : {500, 1000}) {
+                    double w = 8 * pi * pi * SimpsonCubature(d2, tb.m1 + tb.m2, tb.m0 - tb.m3, P, -1, 1, 50);
+                    std::printf("idm_width %d %d %.17g %.17g %.17g %.17g %.17g\n", tb.amp, P, tb.m0, tb.m1, tb.m2,
+                                tb.m3, w);
+                }
+            }
+            // Two_to_Two kinematics and cross sections, chi_1 -> chi_2 (up) and chi_2 -> chi_1 (down)
+            const double m1 = im.mass_dm1, m2 = im.mass_dm2;
+            // targets: 0 electron, 1 proton, 2 neutron, 3 carbon (coherent, A 12, Z 6, the cards' mass)
+            const double tm[] = {MASS_ELECTRON, MASS_PROTON, MASS_NEUTRON, 11.2593};
+            for (int k = 0; k < 4; k++)
+                for (int dir = 0; dir < 2; dir++) {
+                    const double mt = tm[k];
+                    double mi = dir ? m2 : m1, mo = dir ? m1 : m2;
+                    for (int i = 0; i < 16; i++) {
+                        double E1 = mi * (1.0 + 0.5 * std::pow(1.9, i));
+                        double lo = two_to_two_scattering::E4min(E1, mi, mt, mo, mt);
+                        double hi = two_to_two_scattering::E4max(E1, mi, mt, mo, mt);
+                        std::printf("idm_e4 %d %d %.17g %.17g %.17g\n", k, dir, E1, lo, hi);
+                        if (!(hi > lo))
+                            continue;
+                        for (int j = 0; j <= 6; j++) {
+                            double E4 = lo + (hi - lo) * (0.02 + 0.96 * j / 6.0);
+                            double ds;
+                            if (k == 0)
+                                ds = im.dsigma_dm_e_to_dm_e(E1, E4, mi, mo, MASS_ELECTRON);
+                            else if (k == 3)
+                                ds = im.coherent_dsigma_dm_p_to_dm_p(E1, E4, mi, mo, 12.0, 6.0, mt);
+                            else
+                                ds = im.dsigma_dm_N_to_dm_N(E1, E4, mi, mo, mt, k == 1 ? 0 : 1);
+                            std::printf("idm_dsigma %d %d %.17g %.17g %.17g %.17g\n", k, dir, E1, E4, ds,
+                                        two_to_two_scattering::Theta_from_E4(E1, E4, mi, mt, mo, mt));
+                        }
+                    }
+                }
         }
     }
     return 0;

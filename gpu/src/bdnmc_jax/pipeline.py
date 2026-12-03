@@ -24,9 +24,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import (branching, brem, card as cardmod, decay, detector, electron, nucleon, offshell, output, parents, particle_list,
-               inelastic_nucleon, pion_inelastic, pseudoscalar,
-               rng, scalar)
+from . import (branching, brem, card as cardmod, decay, detector, electron, idm, nucleon, offshell, output, parents,
+               particle_list, inelastic_nucleon, pion_inelastic, pseudoscalar, rng, scalar)
 from . import PRECISION
 from .constants import MASS_ELECTRON as Me, MASS_PION_NEUTRAL, MASS_ETA, momega, mphi, mrho, pi, speed_of_light
 from .kinematics import momentum, phi, rotate_y, rotate_z, theta
@@ -60,6 +59,8 @@ class Channel:
     # brem: test both DM against the detector independently (Two_Body_Decay_Gen, Pseudoscalar_Mediator); False is
     # the Dark_Photon brem's short-circuit (the second DM only when the first misses)
     both_dm: bool = False
+    # Inelastic_Dark_Matter (kind "idm"): the channel's idm.Production (static)
+    model: object = None
 
 
 # Masses, the sampler bars, Vnum, m_V Gamma_V and the list rows are traced leaves under jit (no recompile per mass,
@@ -67,7 +68,7 @@ class Channel:
 # and whether the decay is off-shell or by mixing are static.
 jax.tree_util.register_dataclass(
     Channel, data_fields=["m_meson", "fmax", "vnum", "m_v", "m_dm", "rows", "decay_fmax", "mv_gamma"],
-    meta_fields=["name", "dist", "kind", "offshell", "mixing", "offset", "timing_cut", "both_dm"])
+    meta_fields=["name", "dist", "kind", "offshell", "mixing", "offset", "timing_cut", "both_dm", "model"])
 
 
 @lru_cache(maxsize=None)
@@ -121,8 +122,14 @@ def setup(card, parent_sampler="stock", closed=None):
 def _detector_and_signal(card, parent_sampler):
     if parent_sampler not in PARENT_SAMPLERS:
         raise ValueError(f"parent_sampler {parent_sampler!r} not in {PARENT_SAMPLERS}")
-    if card.model not in ("Dark_Photon", "Dark_Photon_DM", "Pseudoscalar_Mediator", "Dark_Scalar"):
+    if card.model not in ("Dark_Photon", "Dark_Photon_DM", "Pseudoscalar_Mediator", "Dark_Scalar",
+                          "Inelastic_Dark_Matter"):
         raise NotImplementedError(f"model {card.model}")
+    if card.model == "Inelastic_Dark_Matter":
+        if card.signal_channel not in idm.SIGNALS:
+            raise NotImplementedError(f"Inelastic_Dark_Matter with signal channel {card.signal_channel}")
+        md, bars = _idm_model(card)
+        return detector.from_card(card), _idm_signal(card, md, bars)
     if card.model == "Dark_Scalar":
         if card.signal_channel != scalar.SIGNAL_CHANNEL:  # Scalar_Mediator::Prepare_Signal_Channel knows only this one
             raise NotImplementedError(f"Dark_Scalar with signal channel {card.signal_channel}")
@@ -188,6 +195,8 @@ def _offset(ch):
 
 
 def _channel_body(card, ch, parent_sampler):
+    if card.model == "Inelastic_Dark_Matter":
+        return _idm_channel(card, ch, parent_sampler)
     if card.model == "Pseudoscalar_Mediator":
         return _pseudoscalar_channel(card, ch, parent_sampler)
     if card.model == "Dark_Scalar":
@@ -215,6 +224,15 @@ def _channel_body(card, ch, parent_sampler):
     vnum = br * card.pot * ch.meson_per_pi0 * card.pi0_per_pot  # Kinetic_Mixing.cpp:141
     if ch.production_distribution == "particle_list":
         return _list_channel(ch, parent_sampler, m_meson, vnum, card, dec)
+    dist, fmax = _meson_dist(card, ch)
+    if parent_sampler == "envelope":
+        dist, fmax = _envelope(dist), 1.0
+    return Channel(ch.production_channel, m_meson, dist, float(fmax), vnum, card.mass_v, card.mass_dm, **dec)
+
+
+def _meson_dist(card, ch):
+    """The analytic parent distribution of a meson channel and its bar: Sanford-Wang (with any parameter files) or
+    BMPT (with max_meson_momentum)."""
     if ch.production_distribution in ("pi0_sanfordwang", "k0_sanfordwang"):
         kind = "pi0" if ch.production_distribution == "pi0_sanfordwang" else "k0"
         if ch.param_files:
@@ -237,9 +255,7 @@ def _channel_body(card, ch, parent_sampler):
         fmax = dist.find_fmax()
     else:
         raise NotImplementedError(f"distribution {ch.production_distribution}")
-    if parent_sampler == "envelope":
-        dist, fmax = _envelope(dist), 1.0
-    return Channel(ch.production_channel, m_meson, dist, float(fmax), vnum, card.mass_v, card.mass_dm, **dec)
+    return dist, fmax
 
 
 def allocate(n_trials, vnums):
@@ -326,6 +342,168 @@ def _scalar_channel(card, ch, parent_sampler):
     vnum = dist.v_prod_rate(None, m_s) * card.pot
     fmax = float(dist.find_fmax(m_s))
     return Channel("Dark_Bremsstrahlung_Scalar", m_s, dist, fmax, vnum, m_s, m_s, kind="scalar")
+
+
+_IDM_CACHE = {}
+
+
+def _idm_model(card):
+    """idm.model and the chi_2 -> l l chi_1 bars, cached on the model parameters (the widths are integrals)."""
+    key = idm.params(card)
+    if key not in _IDM_CACHE:
+        md = idm.model(*key)
+        _IDM_CACHE[key] = (md, idm.ll_bars(md))
+    return _IDM_CACHE[key]
+
+
+def _idm_signal(card, md, bars):
+    """idm.build_signal, cached on everything its tables depend on."""
+    key = ("signal", idm.params(card), card.signal_channel, card.keymap.get("coherent"),
+           card.keymap.get("kinetic_energy_cut"), card.min_scatter_energy, card.max_scatter_energy,
+           card.min_scatter_angle, card.max_scatter_angle, card.get("dm_energy_resolution", 0.1),
+           card.get("max_dm_energy", card.beam_energy),
+           tuple((m.proton_number, m.neutron_number, m.electron_number, m.number_density, m.mass)
+                 for m in card.materials), PRECISION)
+    if key not in _IDM_CACHE:
+        _IDM_CACHE[key] = idm.build_signal(card, md, bars)
+    return _IDM_CACHE[key]
+
+
+IDM_DISTS = {"pi0_decay": ("pi0_sanfordwang", "bmpt"), "eta_decay": ("k0_sanfordwang", "bpmt_k0")}
+
+
+def _idm_channel(card, ch, parent_sampler):
+    """Inelastic_Dark_Matter::Prepare_Production_Channel: pi0_decay and eta_decay (on- or off-shell, Vnum = the
+    three-body branching ratio x POT x meson_per_pi0 x pi0_per_POT), V_decay with proton_brem (Vnum = rate x POT).
+    Refused (not validated): particle_list and the other parent distributions, V_decay without proton_brem
+    (num_per_pot), position offsets, timing cuts, the envelope sampler."""
+    md, bars = _idm_model(card)
+    nce = card.signal_channel != idm.DM2_DECAY
+    if parent_sampler != "stock":
+        raise NotImplementedError("parent_sampler 'envelope' is not validated for Inelastic_Dark_Matter")
+    if _offset(ch) is not None or card.timing_cut > 0:
+        raise NotImplementedError("Inelastic_Dark_Matter with a position_offset or a timing_cut is not validated")
+    common = {"mA": md.mA, "wA": md.wA, "tauA": idm.hbar / md.wA, "m1": md.m1, "m2": md.m2, "alpha_d": md.alpha_d,
+              "eps": md.eps, "chain": nce and md.dm2_width > 0,
+              "tau2": idm.hbar / md.dm2_width if md.dm2_width > 0 else 0.0, "w_ll": md.w_ll, "bars_ll": bars}
+    if ch.production_channel in idm.MESONS:
+        if ch.production_distribution not in IDM_DISTS[ch.production_channel]:
+            raise NotImplementedError(f"Inelastic_Dark_Matter {ch.production_channel} with "
+                                      f"{ch.production_distribution}")
+        key = ("meson", idm.params(card), ch.production_channel)
+        if key not in _IDM_CACHE:
+            _IDM_CACHE[key] = idm.meson_channel(md, ch.production_channel)
+        br3, _, off = _IDM_CACHE[key]
+        if br3 <= 0:  # m1 + m2 > m_meson: stock sets Vnum 0 (Do_Nothing_Gen)
+            raise ClosedChannel(f"{ch.production_channel} is closed (m1 + m2 > the meson mass)")
+        _, m_meson, width, _ = idm.MESONS[ch.production_channel]
+        bar = 0.0
+        if off:
+            bkey = ("meson_bar", idm.params(card), ch.production_channel)
+            if bkey not in _IDM_CACHE:
+                _IDM_CACHE[bkey] = idm.find_bar(idm.meson_amp(md, m_meson), m_meson, md.m1, md.m2, 0.0,
+                                                breaks=idm._peak_breaks(md.mA, md.wA))
+            bar = _IDM_CACHE[bkey]
+        pr = idm.Production("offshell" if off else "onshell", m_meson, idm.hbar / width,
+                            chi1_candidate=nce and not off, bar_meson=bar, **common)
+        dist, fmax = _meson_dist(card, ch)
+        vnum = br3 * card.pot * ch.meson_per_pi0 * card.pi0_per_pot  # Inelastic_Dark_Matter.cpp:415
+        return Channel(ch.production_channel, m_meson, dist, float(fmax), vnum, md.mA, md.m1, kind="idm", model=pr)
+    if ch.production_channel == "V_decay" and ch.production_distribution == "proton_brem":
+        if md.mA < md.m1 + md.m2:
+            raise NotImplementedError("A' -> chi_1 chi_2 is closed (m_A < m1 + m2): stock's Two_Body_Decay_Gen throws")
+        dist = brem.ProtonBrem(card.beam_energy, ch.zmin, ch.zmax, ch.ptmin, ch.ptmax)
+        dist.check()
+        vnum = dist.v_prod_rate(card.epsilon, md.mA) * card.pot  # Inelastic_Dark_Matter.cpp:449, no BR(A' -> chi chi)
+        pr = idm.Production("brem", 0.0, 0.0, chi1_candidate=nce, bar_meson=0.0, **common)
+        return Channel("Dark_Bremsstrahlung", md.mA, dist, float(dist.find_fmax(md.mA)), vnum, md.mA, md.m1,
+                       kind="idm", model=pr)
+    raise NotImplementedError(f"Inelastic_Dark_Matter with {ch.production_channel} and {ch.production_distribution}")
+
+
+def _idm_block(det, sc, ch, seed, chan_index, block_index, n_valid, cap):
+    """Pass 1 for one Inelastic_Dark_Matter block: the parents (meson or brem A'), the production chain
+    (idm.produce), its candidates (idm.N_SLOTS per trial, slot = k x BLOCK + trial, k in stock's list order
+    idm.SLOTS: the chain's chi_1, the second chi_2 entry, chi_1, chi_2) and for each its signal probability; for those
+    that reach the detector, the scatter (Two_to_Two_Scatter: channel, recoils, interaction point; a scattered
+    chi_2's decay for the output) or chi_2's decay (DM2_Signal_Decay: vertex, channel, products), drawn ahead of the
+    accept. `electron` is the target recoil
+    (electron, nucleon or nucleus; `target` its channel) or the first decay lepton (then `lepton2` the second and
+    `recoil_dm` the decay's chi_1); `recoil_dm` the outgoing DM. The trial's other particles (IDM_KEYS) are copied to
+    each of its rows for the output."""
+    pr = ch.model
+    n, K = rng.BLOCK, idm.N_SLOTS
+    key = rng.block_key(seed, chan_index, block_index)
+    if pr.kind == "brem":
+        par, pinfo = brem.sample_block(ch.dist, key, n, ch.fmax, ch.m_v)
+    else:
+        par, pinfo = parents.sample_block(ch.dist, key, n, ch.fmax, ch.m_meson)
+    ev, dinfo, cand = idm.produce(pr, key, par, det)
+    valid = jnp.tile(jnp.arange(n) < n_valid, K)
+    L, state = cand["L"], cand["state"]
+    hit = (L > 0) & valid
+    if sc.kind == "nce":
+        prob = jnp.where(hit, idm.scatter_channels(sc.tt, sc.lens, state, cand["dm"][:, 0], L).sum(0), 0.0)
+    else:
+        prob = idm.dm2_probability(sc.sd, sc.pr, cand["dm"], hit, cand["t_in"], cand["t_out"])
+    idx = jnp.nonzero(hit, size=cap, fill_value=K * n)[0]
+    count = jnp.sum(hit)
+    safe = jnp.minimum(idx, K * n - 1)
+    trial = safe % n
+    cdm, corig, ct_in, ct_out, cst, cL = (cand[k][safe] for k in ("dm", "origin", "t_in", "t_out", "state", "L"))
+    u_acc = rng.uniform(key, rng.ACCEPT, (K * n,))[safe]
+    u_pos = rng.uniform(key, rng.POSITION, (K * n,))[safe]
+    live = prob[safe] > 0
+    z4 = jnp.zeros((cap, 4), cdm.dtype)
+    infos, sizes = [dinfo], [n]
+    if sc.kind == "nce":
+        target, e4, r4, ok, done, sinf = idm.scatter(sc.tt, sc.lens, jax.random.fold_in(key, rng.RECOIL), cdm, cst,
+                                                     cL, live & (jnp.arange(cap) < count))
+        infos.append(sinf)
+        sizes.append(cap)
+        vtx = idm.interaction_point(cdm, corig, ct_in, ct_out, u_pos)
+        ang_ok, recoil_done, lepton2, dchan = live & ok, done | ~live, z4, jnp.zeros(cap, jnp.int32)
+        if sc.pr.tau2 > 0 and any(b > 0 for b in sc.pr.bars_ll):
+            rv, rch, rprods, rinf = idm.recoil_decay(sc.pr, jax.random.fold_in(key, rng.IDM_RECOIL_DECAY), r4, vtx,
+                                                     cst == 1)
+            infos.append(rinf)
+            sizes.append(cap)
+        else:
+            rv, rch, rprods = z4, jnp.full(cap, 2, jnp.int32), (z4, z4, z4)
+        e_finite = jnp.isfinite(e4).all(axis=-1) & jnp.isfinite(r4).all(axis=-1)
+    else:
+        u = rng.uniform(key, rng.SIGNAL_DECAY, (K * n, 2))[safe]
+        rv, rch, rprods, sinf = idm.dm2_decay(sc.sd, sc.pr, jax.random.fold_in(key, rng.SIGNAL_DECAY), cdm, corig,
+                                              ct_in, ct_out, u[:, 0], u[:, 1])
+        infos.append(sinf)
+        sizes.append(cap)
+        vtx, dchan, e4, lepton2, r4 = rv, rch, rprods[0], rprods[1], rprods[2]
+        target, ang_ok, recoil_done = jnp.zeros(cap, jnp.int32), live, jnp.ones(cap, bool)
+        e_finite = jnp.isfinite(e4).all(axis=-1) & jnp.isfinite(lepton2).all(axis=-1) & jnp.isfinite(vtx).all(-1)
+    rhit, rcross, _ = idm._hits(det, rv, rprods, rch)
+    decays_ok, _ = idm.sampler_ok(infos, sizes)
+    row = jnp.arange(cap) < count
+    at = lambda k: ev[k][trial]  # noqa: E731
+    out = {
+        "count": count, "prob_sum": jnp.sum(prob), "parent_info": pinfo, "decays_ok": decays_ok,
+        "sampler_info": {f"{i}_{k}": v for i, info in enumerate(infos) for k, v in info.items()},  # diagnostics
+        "slot": idx, "trial": trial, "prob": prob[safe], "u_acc": u_acc, "ang_ok": ang_ok,
+        "recoil_done": recoil_done, "e_finite": e_finite,
+        "recoil_ok": jnp.all(~row | recoil_done), "e_ok": jnp.all(~(row & live) | e_finite),
+        "ldet_ok": jnp.all(~valid | ~jnp.isnan(L)),
+        "dm": cdm, "electron": e4, "recoil_dm": r4, "vertex": vtx, "parent": par[trial], "mediator": at("aprime"),
+        "L": cL, "crossing": jnp.stack([ct_in, ct_out], axis=-1), "target": target, "lepton2": lepton2,
+        "decay_channel": dchan,
+        "dm_state": cst, "dm_origin": corig, "meson_end": at("meson_end"), "photon": at("photon"),
+        "photon_crossing": at("photon_crossing"), "photon_hit": at("photon_hit"), "aprime_end": at("aprime_end"),
+        "chi1": at("chi1"), "chi2": at("chi2"), "chi_origin": at("chi_origin"), "chi2_end": at("chi2_end"),
+        "chi_crossing": at("chi_crossing"), "chain_channel": at("chain_channel"), "chain_l1": at("chain_l1"),
+        "chain_l2": at("chain_l2"), "chain_chi1": at("chain_chi1"), "chain_hit": at("chain_hit"),
+        "chain_crossing": at("chain_crossing"), "chi2_copy": at("chi2_copy"),
+        "recoil_channel": rch, "recoil_end": rv, "recoil_l1": rprods[0], "recoil_l2": rprods[1],
+        "recoil_chi1": rprods[2], "recoil_hit": rhit, "recoil_crossing": rcross,
+    }
+    return out
 
 
 def _scalar_block(det, sc, ch, seed, chan_index, block_index, n_valid, cap):
@@ -443,6 +621,8 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
     """Pass 1 for one block. Returns per-block sums and up to `cap` candidates (fixed shape, `count` valid)."""
     if ch.kind == "scalar":
         return _scalar_block(det, sc, ch, seed, chan_index, block_index, n_valid, cap)
+    if ch.kind == "idm":
+        return _idm_block(det, sc, ch, seed, chan_index, block_index, n_valid, cap)
     n = rng.BLOCK
     key = rng.block_key(seed, chan_index, block_index)
     origin, m_med = None, None
@@ -578,9 +758,11 @@ def blocks_batch(det, sc, ch, e_density, seed, chan_index, block_indices, n_vali
     return jax.vmap(lambda b, nv: _block(det, sc, ch, e_density, seed, chan_index, b, nv, cap))(block_indices, n_valid)
 
 
+# Inelastic_Dark_Matter's rows (idm._block's): the candidate's state and the event's other particles (see _idm_block)
+IDM_KEYS = idm.IDM_KEYS
 CANDIDATE_KEYS = ("block", "trial", "slot", "prob", "u_acc", "ang_ok", "dm", "electron", "recoil_dm", "vertex",
                   "parent", "mediator", "L", "crossing", "origin", "med_mass", "channel", "timing", "target", "delta",
-                  "nucleon", "species", "lepton2", "decay_channel", "lepton_crossing")
+                  "nucleon", "species", "lepton2", "decay_channel", "lepton_crossing") + IDM_KEYS
 # origin: particle_list channels and position offsets; med_mass: off-shell decays; channel: cards with several
 # channels, where every channel's rows carry all of these keys (_uniform); timing: cards with a timing_cut;
 # target: NCE_nucleon (0 proton, 1 neutron; coherent, the material's index; `electron` then holds that target);
@@ -591,7 +773,8 @@ CANDIDATE_KEYS = ("block", "trial", "slot", "prob", "u_acc", "ang_ok", "dm", "el
 PRODUCTION_CHANNEL = {"Proton_Bremsstrahlung_Pseudoscalar": "Proton_Bremsstrahlung",
                       "Dark_Bremsstrahlung_Scalar": "proton_brem"}  # the card's name, by Channel.name
 
-CHECK_KEYS = ("count", "parent_info", "prob_sum", "recoil_ok", "e_ok", "ldet_ok")  # per block; copied to the host every batch
+# per block; copied to the host every batch
+CHECK_KEYS = ("count", "parent_info", "prob_sum", "recoil_ok", "e_ok", "ldet_ok", "decays_ok")
 
 
 def _plan(n_trials, chans):
@@ -713,6 +896,9 @@ def _check_batch(ch, chunk, out, cap):
     if "decay_filled" in pi_ and ((pi_["decay_filled"] != rng.BLOCK) | (pi_["decay_over_bar"] > 0)).any():
         raise RuntimeError(f"block {first((pi_['decay_filled'] != rng.BLOCK) | (pi_['decay_over_bar'] > 0))}: "
                            "off-shell (s, theta) sampler did not fill the block or exceeded its bar")
+    if "decays_ok" in out and not out["decays_ok"].all():
+        raise RuntimeError(f"block {first(~out['decays_ok'])}: a three-body decay sampler did not fill its rows or "
+                           "exceeded its bar, or the scatter sampler exceeded its bar")
     if not out["ldet_ok"].all():
         # detector_cylinder::Ldet found more than two crossings (a ray on the rim within rounding): stock throws there
         raise RuntimeError(f"block {first(~out['ldet_ok'])}: detector path length undefined (more than two crossings)")
@@ -724,6 +910,10 @@ def _check_batch(ch, chunk, out, cap):
     return rows
 
 
+def _is_brem(ch):
+    return ch.kind == "brem" or (ch.kind == "idm" and ch.model.kind == "brem")
+
+
 def _result(card_path, run, n_trials, batch, parent_sampler, stats, cat):
     """The run record. `vnum` is the sum over channels (stock's Vnumtot), `trials` the trials of the run's (or the
     shard's) blocks; `channels` holds each channel's Vnum, trials and pass-1 sums, the normalisation of its rows."""
@@ -731,10 +921,11 @@ def _result(card_path, run, n_trials, batch, parent_sampler, stats, cat):
     trials_c = [0] * len(chans)
     for g in run["blocks"]:
         trials_c[plan[g][0]] += plan[g][2]
-    channels = [{"production_channel": PRODUCTION_CHANNEL.get(ch.name, "V_decay" if ch.kind == "brem" else ch.name),
+    channels = [{"production_channel": PRODUCTION_CHANNEL.get(ch.name, "V_decay" if _is_brem(ch) else ch.name),
                  "name": ch.name,
                  "kind": ch.kind, "mixing": ch.mixing, "vnum": ch.vnum, "trials": t, "n_hits": s["n_hits"],
                  "prob_sum": s["prob_sum"], "parent_over_bar": s["over_bar"]}
+                | ({"idm": idm.output_info(ch.model, card.signal_channel)} if ch.kind == "idm" else {})
                 for ch, t, s in zip(chans, trials_c, stats["channels"])]
     return {"card": str(card_path), "seed": run["seed"], "n_trials": n_trials,
             "blocks": [run["blocks"].start, run["blocks"].stop], "trials": sum(trials_c), "n_hits": stats["n_hits"],
@@ -791,7 +982,7 @@ def _batch_accept(prob, u_acc, ang_ok, count, trial, slot, nb, pmax, weighted):
     acc = _live(count, nb, cap) & ang_ok
     if not weighted:
         acc = acc & (prob > u_acc * pmax)
-    key = jnp.where(acc, trial * 2 + (slot >= rng.BLOCK), 2 * rng.BLOCK + 1)
+    key = jnp.where(acc, trial * idm.N_SLOTS + slot // rng.BLOCK, idm.N_SLOTS * rng.BLOCK + 1)
     order = jnp.argsort(key, axis=1, stable=True)
     acc_s = jnp.take_along_axis(acc, order, axis=1)
     if weighted:  # weighted output: one event per DM

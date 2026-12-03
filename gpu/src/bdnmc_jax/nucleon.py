@@ -64,9 +64,12 @@ GEP0, GMP0, GMN0 = 1, mup, mun
 
 
 def _sel(c, a, b):
-    """a where c else b: Python's conditional for host scalars, jnp.where for arrays."""
+    """a where c else b: Python's conditional for host scalars, np.where for numpy arrays (host, float64),
+    jnp.where for device arrays."""
     if isinstance(c, (bool, np.bool_)):
         return a if c else b
+    if isinstance(c, np.ndarray):
+        return np.where(c, a, b)
     return jnp.where(c, a, b)
 
 
@@ -160,7 +163,9 @@ R_A, R_S, SUPPRESSION = 0.52, 0.9, 0.9
 
 
 def _xp(x):
-    return math if isinstance(x, (float, int)) else jnp
+    if isinstance(x, (float, int)):
+        return math
+    return np if isinstance(x, (np.ndarray, np.floating)) else jnp
 
 
 def radius(A):
