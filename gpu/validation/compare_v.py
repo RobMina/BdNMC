@@ -41,7 +41,7 @@ DEFAULT_RUNS = {"unweighted": "phase0/out/ref/{stem}/O2", "weighted": "phase0/ou
 SE = re.compile(r"^Predicted number of signal events = (\S+)", re.M)
 ACC = re.compile(r" Events: (\S+) V_num: ", re.M)
 TRIALS = re.compile(r"^Number of trials = (\d+)", re.M)
-VNUM = re.compile(r" Events: \S+ V_num: (\S+)", re.M)
+VNUM = re.compile(r" (?:Events|Weight): \S+ V_num: (\S+)", re.M)  # unweighted | weighted runs
 
 
 # --- V1 ------------------------------------------------------------------------------------------------------------
