@@ -473,7 +473,7 @@ int main() {
                 const double wins[2][4] = {{0.1, 0.9, 0.0, 1.0}, {0.3, 0.7, 0.1, 0.6}};
                 for (const auto &w : wins) {
                     std::cout.rdbuf(nullptr);  // the adaptive cubature reports its steps on stdout
-                    Generic_Bremsstrahlung gb(S, sm.E_beam, w[2], w[3], w[0], w[1], "Dark_Bremsstrahlung", f);
+                    Generic_Bremsstrahlung gb(S, sm.E_beam, MASS_PROTON, w[2], w[3], w[0], w[1], "Dark_Bremsstrahlung", f);
                     std::cout.rdbuf(out);
                     std::printf("scalar_rate %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", sm.E_beam, w[0], w[1],
                                 w[2], w[3], gb.Prod_Rate(), sigma_pp(2 * MASS_PROTON * (sm.E_beam + 2 * MASS_PROTON)));
