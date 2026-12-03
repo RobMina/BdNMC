@@ -4,10 +4,10 @@ How the JAX port in [`gpu/`](../gpu) is checked against stock BdNMC, and the res
 G1 A100 node) are described in [test-environments.md](test-environments.md); throughput is in
 [gpu-performance.md](gpu-performance.md).
 
-**Status (2026-12-01).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
+**Status (2026-12-02).** Scope: pi0 and eta decay with Sanford-Wang or BMPT production or a particle list, on-shell
 `DecayDM` and off-shell `DecayDM_Off_Shell`, and proton bremsstrahlung (`V_decay` with `proton_brem`); sphere,
 cylinder and cuboid detectors; `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent), and `Pion_Inelastic` (with its
-charged and Delta_to_Gamma variants), and `Inelastic_Nucleon_Scattering` (rate only); one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
+charged and Delta_to_Gamma variants), and `Inelastic_Nucleon_Scattering` (rate only); the `Pseudoscalar_Mediator` model (proton brem, `NCE_electron`); one or several production channels per card; rho, omega and phi decays; position offsets, `max_meson_momentum`, Sanford-Wang parameter files and timing cuts.
 - **pi0, `parent_sampler="stock"`** (the default) passes V0, V1 and V2 on CPU (L1) and on an A100 (G1).
 - **pi0, `parent_sampler="envelope"`** is validated on G1 under a pre-declared repeat rule, after failing V2 once
   (see [below](#the-envelope-sampler)).
@@ -50,6 +50,10 @@ charged and Delta_to_Gamma variants), and `Inelastic_Nucleon_Scattering` (rate o
   against stock on G2 in float64 and float32 at the first attempt, on synthetic tables; there are no stock events, so
   no V2. Stock's unweighted rate is up to 9 % high from its running pMax ([below](#inelastic_nucleon_scattering),
   2026-12-01).
+- **Pseudoscalar_Mediator** (proton brem of a pseudoscalar, a -> chi chi, `NCE_electron`) passes V1 and V2 against a
+  stock build with one uninitialized variable set (stock `bf45d75` gives a NaN rate), on G2 in float64 at the first
+  attempt, and in float32 and float32 against float64 after three float32 rewrites of its electron kinematics and
+  cross section ([below](#pseudoscalar_mediator), 2026-12-02).
 - **Not validated yet:** the other signals and other models ([list](#not-validated-yet)).
 - **Event output** (text and HDF5) is tested for format and content ([Unit tests](#unit-tests)); it does not change
   the physics.
@@ -132,6 +136,10 @@ Measured on the reference sets (`phase0/bias_weighted.py`, `phase0/compare_long_
   | `mb_brem` | -0.00, +0.04, -0.09, +0.08 % | +0.03 ± 0.04 % |
   | `he_brem_cuboid` | +0.09, +0.01, -0.00, +0.04 % | +0.03 ± 0.05 % |
 
+- **`Pseudoscalar_Mediator`'s brem rate is NaN.** `Proton_Brem` sets `sppM`, the scale of its pp cross section,
+  only in `set_fit_parameters`, which nothing calls, so it is uninitialized: the rate is NaN and an unweighted run's
+  burn-in never ends. The `Dark_Photon` brem does not use it. The Pseudoscalar_Mediator references come from a build
+  with it set ([below](#pseudoscalar_mediator)).
 - **BMPT's parent sampler has a run-length bias.** It keeps its own running maximum (10,000 burn-in draws), so
   early parents are spread too widely. 5e6-trial weighted runs come out 0.20 ± 0.07 % below an 8.6e7-trial run
   (-0.24, +0.11, -0.27, -0.24 % at the four masses).
@@ -893,6 +901,65 @@ unchanged from `v_config.json`, V2 null; `compare_v.py` and `compare_precision.p
 - **V0:** the tables read, scaled and interpolated by stock's `Inelastic_Nucleon_Scatter` for both channels and both
   tables, inside and outside their energy range (CI).
 
+### Pseudoscalar_Mediator
+
+`model Pseudoscalar_Mediator` (stock `src/Pseudoscalar.cpp`): a pseudoscalar a coupled to quarks (`g_quark`), to
+electrons (`g_pseudoscalar_electron`) and to DM (`g_chi`). It is made by proton bremsstrahlung (`production_channel
+Proton_Bremsstrahlung`, through stock's generic `Proton_Brem` with `brem_split_pseudoscalar`; stock's Drell-Yan is
+commented out), decays a -> chi chi, and the DM scatter off electrons (`signal_channel NCE_electron`, stock's
+`Elastic_Scatter` with the pseudoscalar's cross sections). Unlike the Dark_Photon brem, both DM of a decay are tested
+against the detector.
+
+- **The stock reference is patched.** In `bf45d75` the brem rate is NaN ([above](#stock-behaviours-that-matter-for-the-comparison)).
+  The references come from a build of branch `stock-sppm-fix` (`a3c1611`): `bf45d75` plus one line in the
+  `Proton_Brem` constructor, `sppM = pow(2*MASS_PROTON+Mpp,2)`, the value `set_fit_parameters` would set. A
+  Dark_Photon card gives byte-identical events with and without the line. The port uses the same value. None of the
+  84 reference runs' logs contains a NaN.
+- **What the port accepts:** `production_distribution` `proton_beam`, `proton_brem` or `proton_brem_baryonic` (the
+  points use `proton_beam`; a card without one raises), stock parent sampler only; a mediator lighter than 2 m_chi (stock: a -> two
+  neutrinos, which then scatter) is refused.
+- **Frozen config** `gpu/validation/v_config_pseudoscalar.json` (`phase0/make_pseudoscalar_cards.py --freeze`, after a
+  rate probe, before the first comparison): V1 and V2 copied unchanged from `v_config.json`. All points have
+  g_chi = 1, g_quark = g_e = 1e-3 and stock's default brem window z in [0.1, 0.9], pT <= 1 GeV unless listed.
+
+| Point | Beam, detector | Differs by |
+|---|---|---|
+| `he_ps_brem_cuboid_m005` | 120 GeV, cuboid | m_a 0.1 GeV, m_chi 5 MeV |
+| `he_ps_brem_cuboid_m020` | 120 GeV, cuboid | m_a 0.3 GeV, m_chi 20 MeV |
+| `mb_ps_brem_m005` | 8.9 GeV, sphere | m_a 0.1 GeV, m_chi 5 MeV, E_e <= 0.9 GeV |
+| `he_ps_brem_window_cuboid_m005` | 120 GeV, cuboid | brem window z in [0.3, 0.7], pT in [0.1, 0.5] GeV |
+| `he_ps_brem_cut_cuboid_m005` | 120 GeV, cuboid | electron window E_e in [0.5, 5] GeV, angle < 0.05 |
+| `he_ps_brem_heavy_cuboid_m100` | 120 GeV, cuboid | m_a 1 GeV, m_chi 100 MeV |
+
+- **Port runs:** 8e7 trials per 120 GeV point and 8e8 at 8.9 GeV, on G2. **References:** 5e5 unweighted events per
+  point in 4 to 16 parts and 8 weighted replicas, on C1 (84 runs, the patched build).
+
+| Configuration | Env | Commit | V1: max \|pull\| / mean pull / chi2 p | V2: KS p / min p / max tail pull | Result |
+|---|---|---|---|---|---|
+| float64 | G2 | `0ba5ce6` | 2.12 / +0.12 / 0.35 | 0.48 / 0.0067 / 1.82 | **pass** |
+| float32 | G2 | `0ba5ce6` | 7.16 / +0.09 / 0.00 | 0.21 / 0.00038 / 4.46 | **fail** |
+| float32 against float64 | G2 | `0ba5ce6` | 6.85 / +0.31 / 0.00 | 0.00 / 2.1e-16 / 10.9 | **fail** |
+| float32 | G2 | `197b726` | 2.42 / +0.08 / 0.04 | 0.78 / 0.0024 / 2.32 | **pass** |
+| float32 against float64 | G2 | `197b726` | 1.51 / -0.07 / 0.34 | 0.80 / 0.0018 / 1.66 | **pass** |
+
+- **float64, at the first attempt.** Port / stock weighted - 1 within -0.05 % and +0.10 % at every point; the
+  secondary (stock's unweighted rate) within -0.57 % and +0.19 %.
+- **float32 failed first,** by +0.39 % (pull +5.35) at the 1 GeV mediator and -0.23 % (pull -7.16) at m_a 0.3 GeV,
+  and in the electron's energy and angle against float64. Three float32 losses
+  (`validation/float32_electron_terms.py`, float32 against float64 of the same functions):
+  - **E2fMax** (the electron's maximum energy): stock's denominator (E + m_e)^2 - (E^2 - m_chi^2) cos^2 cancels at
+    cos = 1, ~1 % off at 100 GeV;
+  - **sigma_tot:** stock's antiderivative difference cancels to third order when m_a^2 >> 2 m_e E_e (7 % off for the
+    1 GeV mediator);
+  - **the electron's angle:** acos of a number near 1, 100 % off near the window top.
+
+  Each has an exact form without the cancellation ([below](#electron-kinematics-in-float32)); float64 keeps stock's
+  forms. After them (`197b726`) float32 passes against stock and against float64, within -0.07 % and +0.11 % of
+  stock per point.
+- **V0:** the pseudoscalar's cross sections (dsigma, sigma_Ef, the window ends), the brem rate (stock's Simpson
+  rule) and d2N, from a card read by stock's `Pseudoscalar` with `sppM` set on the harness's own `Proton_Brem`
+  (CI).
+
 ### V1 and V2 on a V100
 
 The five V sets rerun unchanged (same points, trials and seeds, frozen configs; commit `51d982f`, float64, stock
@@ -923,10 +990,10 @@ stock with the frozen configs, and `validation/compare_precision.py` (float32 ag
 points and seeds; the two precisions draw different random bits, so the samples are independent).
 
 Plain float32 of stock's expressions fails in four places, each fixed for float32 only (float64 keeps stock's
-expressions):
+expressions); the electron kinematics were rewritten again later ([below](#electron-kinematics-in-float32)):
 - **`acos` of a cosine just above 1.** pz/|p| of a DM along the beam axis (0.99999997 in float64) rounds past 1 on
   the GPU, and `theta_ee`'s argument does so near the recoil endpoint. Both stopped most `mb` runs with a
-  non-finite electron; both are clipped to the endpoint.
+  non-finite electron; both are clipped to the endpoint (`theta_ee` since `7be41e8` by its atan2 form instead).
 - **The Lorentz boost.** Stock goes gamma -> beta = sqrt(1 - 1/gamma^2) -> 1/sqrt(1 - beta^2), which loses about
   2 eps gamma^2 of gamma (several % at gamma ~ 700). float32 boosts from the parent's four-momentum (gamma = E/m,
   gamma beta = |p|/m). Before this, `E_chi` failed V2 against float64 at every 120 GeV point.
@@ -954,7 +1021,7 @@ float64 runs):
   against float64 comparison shows nothing at either point. They are counted as failures, as the frozen rules say;
   a repeat with independent seeds would settle them.
 - **The functions** (`precision_v0.py`, float32 against the stock dump): median relative errors 1e-7 to 1e-5; worst
-  cases after the fixes `sigma2` 1e-4, `dsigma_dEe` 3e-3, `theta_ee` 2.4 % (away from the endpoint; acos is
+  cases after the fixes (before the electron rewrites [below](#electron-kinematics-in-float32)) `sigma2` 1e-4, `dsigma_dEe` 3e-3, `theta_ee` 2.4 % (away from the endpoint; acos is
   ill-conditioned near 1), BMPT 2 %, path lengths within 1e-4 m with no hit/miss flips; brem functions <= 4e-7.
 
 **The pre-declared repeat** (`gpu/validation/v_rerun_float32_20261031.json`, committed before the jobs: seed offset
@@ -982,6 +1049,37 @@ float64 runs):
     full set in either precision.
 - **What is established:** float32 reproduces the float64 rates within about 0.1 % and no distribution differs, in
   two independent samples; a strict pass of the frozen rule was not reached.
+
+### Electron kinematics in float32
+
+The fix for `Pseudoscalar_Mediator` ([above](#pseudoscalar_mediator)) found the same losses in the Dark_Photon
+electron code (`electron.py`), and two more; all are rewritten for float32 only (float64 keeps stock's forms).
+`validation/float32_electron_terms.py --model dark_photon|pseudoscalar` measures each against float64 of the same
+function, the differential cross sections at float32 inputs both precisions share:
+
+| Function | Stock's form in float32 | Rewritten | Error after |
+|---|---|---|---|
+| EeTMax (`ee_theta` at cos 1) | the denominator cancels: 8e-3 off at 100 GeV | (E + m_e)^2 sin^2 + (2 E m_e + m_e^2 + m_chi^2) cos^2 | 3e-7 |
+| `theta_ee` | acos near 1: 100 % off at 0.999 of the window top, 6.5e-3 at a quarter | atan2(sin, cos), sin^2 from EeTMax - E_e (E_e above EeTMax by rounding gives angle 0, as the clip did) | 3.5e-5 at 0.999 of the top (float32's resolution of E_e there), 3e-7 elsewhere |
+| `dsigma_dEe` | near the window top its two terms (~E m_chi^2 each) cancel to ~E m_e^2: 1e-3 off at m_chi 45 MeV | the numerator in double-float (`bdnmc_jax/dfloat.py`: float32 pairs, a masked 12-bit split that fused multiply-adds cannot break), m_e as a pair | 4e-7 for a mass float32 holds exactly |
+| `sigma2` | its two terms cancel when dsigma's numerator is small across the window (heavy DM at low E: 9e-5) | A [r (X0 - x_hi) / x_hi + (r - log1p r)], two terms of one sign, X0 - x_hi from the double-float numerator | 8e-7 |
+
+- **What remains in `dsigma_dEe`** at the window top is the run's own mass: a float32 run has m_chi = float32(0.045)
+  = 0.04500000179, and dsigma at the top moves as ~2 dm (m_chi / m_e)^2 with it (6e-4 at 45 MeV, 7e-5 at 20 MeV,
+  5e-6 at 5 MeV), so it is not an evaluation error. `precision_v0.py`, which rounds the stock dump's float64 inputs
+  to float32, still shows 3e-3 for it for the same reason: near the top dsigma is ~4e5 times as sensitive to E_e as
+  the rounding; its other worst cases drop from 1.4e-3 to 1.6e-7 (EeTMax), 2.4 % to 8.7e-7 (`theta_ee`) and 9.9e-5
+  to 4.3e-7 (`sigma2`).
+- **The nine Dark_Photon electron V sets, rerun** (`771a7f9`, both precisions, the same points, trials and seeds and
+  the frozen configs): float64 gives the earlier results exactly (the code is unchanged), and float32 gives the same
+  verdicts with nearly the same statistics as before the rewrites, against stock and against float64: the pi0 pull
+  of 3.13 and the brem tail pull of 3.11 [above](#float32), the parent-only `particle_list` failure, cardopts' one
+  V2 statistic against float64; the rest pass. The rewrites matter where the window's top or a heavy DM dominates,
+  which these sets' points do not.
+- **Cost, not yet measured:** the double-float numerator adds about 60 float32 operations per recoil proposal. The
+  float32 V-set jobs of the five original sets took 15-30 % longer than at `c10833f` (pi0 403 -> 482 s, brem 836 ->
+  1026 s; the other four sets within ±10 %); these job times include compilation and are not separated from
+  node-to-node variation.
 
 ## Reproducibility
 
@@ -1072,6 +1170,14 @@ request, environment C1 in [test-environments.md](test-environments.md)):
 - **Inelastic_Nucleon_Scattering** (`test_inelastic_nucleon.py`): the table's scaling (both channels) and stock's
   even spacing of an uneven table; the probability and the energy range; missing table and key; every DM with prob > 0
   scatters, with stock's probability; text and HEPEVT output refuse.
+- **Pseudoscalar_Mediator** (`test_pseudoscalar.py`): the cross sections (sigma_tot against the integral of dsigma,
+  the float32 difference, the bar is dsigma's maximum), the brem rate against an adaptive integral, the window's
+  refusals; events (both DM tested, momentum kept, the electron on shell and in its window, stock's probability);
+  text output as the patched stock writes it, read back through the stock-event parser.
+- **float32 electron kinematics** (`test_float32_electron.py`): EeTMax / E2fMax, sigma_tot, the angle and dsigma in
+  float32 against float64 (own processes) for both models, within float32 rounding (near-empty windows and the run's
+  own float32 mass allowed for); `test_dfloat.py`: two_sum and two_prod exact against float64 on 2e5 pairs, eager and
+  compiled, and add / mul through a 1e-5 cancellation.
 - **Card options** (`test_card_options.py`): offsets read with stoi and added up, a zero offset changes nothing,
   an offset equals the detector moved back by it (pi0 and brem), the vector mesons' offset reaches the meson only, a
   list's positions plus the offset; `max_meson_momentum` caps BMPT, is refused above its kinematic limit and is
@@ -1081,9 +1187,8 @@ request, environment C1 in [test-environments.md](test-environments.md)):
 - **Split references:** the part cards differ from their reference card only in seed, samplesize and max_trials;
   their seeds are unique; the merge and the combination of the parts' logs.
 
-106 tests in all: on L1, 105 pass and the off-shell V0 test is skipped (harness not rebuilt) (2 min). On G1, in the
-off-shell V-set job at `c4ce8d5`, 87 pass and 19 skip: those read stock run logs under `phase0/out`, which were not
-copied into that job's code tree.
+237 tests in all: in CI (`771a7f9`, CPU), 208 pass and 29 skip (those read stock run logs under `phase0/out` or need
+the V0 harness, which that job does not have), and the V0 job runs its 21 against the Linux stock dump.
 
 ## Not validated yet
 
@@ -1092,5 +1197,6 @@ copied into that job's code tree.
 - V2 of the parent histograms for `particle_list` (see [above](#particle_list));
 - signal channels other than `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent) and
   `Pion_Inelastic` (and its variants), `Inelastic_Nucleon_Scattering` (rate only: stock writes no events), and
-  models other than
-  `Dark_Photon`.
+  models other than `Dark_Photon` and `Pseudoscalar_Mediator` (`Dark_Scalar`, `Inelastic_Dark_Matter`,
+  `Axion_Dark_Photon`);
+- `Pseudoscalar_Mediator` with signals other than `NCE_electron`, or with a mediator lighter than 2 m_chi (refused).

@@ -87,7 +87,7 @@ mass 11.2593
 | `Dark_Photon_DM` | `Kinetic_Mixing` | same as `Dark_Photon` |
 | `Axion_Dark_Photon` | `Axion_Dark_Photon` | axion coupled to photon and dark photon |
 | `Inelastic_Dark_Matter` | `Inelastic_Dark_Matter` | two DM states with a mass splitting |
-| `Pseudoscalar_Mediator` | `Pseudoscalar` | pseudoscalar mediator |
+| `Pseudoscalar_Mediator` | `Pseudoscalar` | pseudoscalar mediator; at `bf45d75` its proton-brem rate is NaN (`Proton_Brem::sppM` is set only in `set_fit_parameters`, which nothing calls) |
 | `Dark_Scalar` | `Scalar_Mediator` | scalar mediator mixing with the Higgs |
 
 Any other name crashes (null model, `main.cpp:212`). `Baryonic_Dark_Matter` is declared in `Model.h` but not
