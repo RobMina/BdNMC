@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "validation"))
 from bdnmc_jax import output, pipeline, shards  # noqa: E402
-from compare_v import NOTE, port_v1, port_v2_sample, v2_tests, variables  # noqa: E402
+from compare_v import NOTE, channel_fraction, port_v1, port_v2_sample, v2_tests, variables  # noqa: E402
 
 
 def load(d, stem):
@@ -39,7 +39,8 @@ def accepted_sample(res):
     c = res["candidates"]
     acc = pipeline.finish(res)["accepted_mask"]
     mass = output.target_masses(res, np.flatnonzero(acc))
-    return variables(c["electron"][acc], c["dm"][acc], c["parent"][acc], c["vertex"][acc], mass)
+    l2 = c["lepton2"][acc] if "lepton2" in c else None  # Dark_Scalar
+    return variables(c["electron"][acc], c["dm"][acc], c["parent"][acc], c["vertex"][acc], mass, l2)
 
 
 def main():
@@ -67,6 +68,12 @@ def main():
             vs = accepted_sample(r64)
             vp, w = port_v2_sample(r32)
             hist, tl = v2_tests(vs, vp, w, v2c)
+            if "channel_fraction" in v2c:  # Dark_Scalar's mu mu share: float64's accepted decays as the reference
+                acc = pipeline.finish(r64)["accepted_mask"]
+                names = np.where(np.asarray(r64["candidates"]["decay_channel"])[acc] == 1, "Decay_Muon", "Decay_Electron")
+                c = r32["candidates"]
+                live = c["ang_ok"] & (c["prob"] > 0)
+                tl["channel_fraction"] = channel_fraction(names, c["decay_channel"][live], w)
             for name, h in hist.items():
                 if "fail" in h:
                     fails.append(f"{stem} {name}: {h['fail']}")
