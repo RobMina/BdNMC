@@ -1,0 +1,596 @@
+[
+ {
+  "stem": "ref/he_scalar_brem_cuboid_m030",
+  "point": "he_scalar_brem_cuboid_m030",
+  "seed": 2026122501,
+  "samplesize": 500000,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_cuboid_m030_p00",
+  "point": "he_scalar_brem_cuboid_m030",
+  "part": 0,
+  "n_parts": 4,
+  "seed": 2026122502,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_cuboid_m030_p01",
+  "point": "he_scalar_brem_cuboid_m030",
+  "part": 1,
+  "n_parts": 4,
+  "seed": 2026122503,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_cuboid_m030_p02",
+  "point": "he_scalar_brem_cuboid_m030",
+  "part": 2,
+  "n_parts": 4,
+  "seed": 2026122504,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_cuboid_m030_p03",
+  "point": "he_scalar_brem_cuboid_m030",
+  "part": 3,
+  "n_parts": 4,
+  "seed": 2026122505,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m030_r0",
+  "point": "he_scalar_brem_cuboid_m030",
+  "replica": 0,
+  "seed": 2026122506,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m030_r1",
+  "point": "he_scalar_brem_cuboid_m030",
+  "replica": 1,
+  "seed": 2026122507,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m030_r2",
+  "point": "he_scalar_brem_cuboid_m030",
+  "replica": 2,
+  "seed": 2026122508,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m030_r3",
+  "point": "he_scalar_brem_cuboid_m030",
+  "replica": 3,
+  "seed": 2026122509,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m030_r4",
+  "point": "he_scalar_brem_cuboid_m030",
+  "replica": 4,
+  "seed": 2026122510,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m030_r5",
+  "point": "he_scalar_brem_cuboid_m030",
+  "replica": 5,
+  "seed": 2026122511,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m030_r6",
+  "point": "he_scalar_brem_cuboid_m030",
+  "replica": 6,
+  "seed": 2026122512,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m030_r7",
+  "point": "he_scalar_brem_cuboid_m030",
+  "replica": 7,
+  "seed": 2026122513,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref/he_scalar_brem_cuboid_m015",
+  "point": "he_scalar_brem_cuboid_m015",
+  "seed": 2026122514,
+  "samplesize": 500000,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_cuboid_m015_p00",
+  "point": "he_scalar_brem_cuboid_m015",
+  "part": 0,
+  "n_parts": 4,
+  "seed": 2026122515,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_cuboid_m015_p01",
+  "point": "he_scalar_brem_cuboid_m015",
+  "part": 1,
+  "n_parts": 4,
+  "seed": 2026122516,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_cuboid_m015_p02",
+  "point": "he_scalar_brem_cuboid_m015",
+  "part": 2,
+  "n_parts": 4,
+  "seed": 2026122517,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_cuboid_m015_p03",
+  "point": "he_scalar_brem_cuboid_m015",
+  "part": 3,
+  "n_parts": 4,
+  "seed": 2026122518,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m015_r0",
+  "point": "he_scalar_brem_cuboid_m015",
+  "replica": 0,
+  "seed": 2026122519,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m015_r1",
+  "point": "he_scalar_brem_cuboid_m015",
+  "replica": 1,
+  "seed": 2026122520,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m015_r2",
+  "point": "he_scalar_brem_cuboid_m015",
+  "replica": 2,
+  "seed": 2026122521,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m015_r3",
+  "point": "he_scalar_brem_cuboid_m015",
+  "replica": 3,
+  "seed": 2026122522,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m015_r4",
+  "point": "he_scalar_brem_cuboid_m015",
+  "replica": 4,
+  "seed": 2026122523,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m015_r5",
+  "point": "he_scalar_brem_cuboid_m015",
+  "replica": 5,
+  "seed": 2026122524,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m015_r6",
+  "point": "he_scalar_brem_cuboid_m015",
+  "replica": 6,
+  "seed": 2026122525,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cuboid_m015_r7",
+  "point": "he_scalar_brem_cuboid_m015",
+  "replica": 7,
+  "seed": 2026122526,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref/he_scalar_brem_heavy_cuboid_m100",
+  "point": "he_scalar_brem_heavy_cuboid_m100",
+  "seed": 2026122527,
+  "samplesize": 500000,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_heavy_cuboid_m100_p00",
+  "point": "he_scalar_brem_heavy_cuboid_m100",
+  "part": 0,
+  "n_parts": 4,
+  "seed": 2026122528,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_heavy_cuboid_m100_p01",
+  "point": "he_scalar_brem_heavy_cuboid_m100",
+  "part": 1,
+  "n_parts": 4,
+  "seed": 2026122529,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_heavy_cuboid_m100_p02",
+  "point": "he_scalar_brem_heavy_cuboid_m100",
+  "part": 2,
+  "n_parts": 4,
+  "seed": 2026122530,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_heavy_cuboid_m100_p03",
+  "point": "he_scalar_brem_heavy_cuboid_m100",
+  "part": 3,
+  "n_parts": 4,
+  "seed": 2026122531,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_heavy_cuboid_m100_r0",
+  "point": "he_scalar_brem_heavy_cuboid_m100",
+  "replica": 0,
+  "seed": 2026122532,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_heavy_cuboid_m100_r1",
+  "point": "he_scalar_brem_heavy_cuboid_m100",
+  "replica": 1,
+  "seed": 2026122533,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_heavy_cuboid_m100_r2",
+  "point": "he_scalar_brem_heavy_cuboid_m100",
+  "replica": 2,
+  "seed": 2026122534,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_heavy_cuboid_m100_r3",
+  "point": "he_scalar_brem_heavy_cuboid_m100",
+  "replica": 3,
+  "seed": 2026122535,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_heavy_cuboid_m100_r4",
+  "point": "he_scalar_brem_heavy_cuboid_m100",
+  "replica": 4,
+  "seed": 2026122536,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_heavy_cuboid_m100_r5",
+  "point": "he_scalar_brem_heavy_cuboid_m100",
+  "replica": 5,
+  "seed": 2026122537,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_heavy_cuboid_m100_r6",
+  "point": "he_scalar_brem_heavy_cuboid_m100",
+  "replica": 6,
+  "seed": 2026122538,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_heavy_cuboid_m100_r7",
+  "point": "he_scalar_brem_heavy_cuboid_m100",
+  "replica": 7,
+  "seed": 2026122539,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref/mb_scalar_brem_m030",
+  "point": "mb_scalar_brem_m030",
+  "seed": 2026122540,
+  "samplesize": 500000,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_s/mb_scalar_brem_m030_p00",
+  "point": "mb_scalar_brem_m030",
+  "part": 0,
+  "n_parts": 4,
+  "seed": 2026122541,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/mb_scalar_brem_m030_p01",
+  "point": "mb_scalar_brem_m030",
+  "part": 1,
+  "n_parts": 4,
+  "seed": 2026122542,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/mb_scalar_brem_m030_p02",
+  "point": "mb_scalar_brem_m030",
+  "part": 2,
+  "n_parts": 4,
+  "seed": 2026122543,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/mb_scalar_brem_m030_p03",
+  "point": "mb_scalar_brem_m030",
+  "part": 3,
+  "n_parts": 4,
+  "seed": 2026122544,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_w/mb_scalar_brem_m030_r0",
+  "point": "mb_scalar_brem_m030",
+  "replica": 0,
+  "seed": 2026122545,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_scalar_brem_m030_r1",
+  "point": "mb_scalar_brem_m030",
+  "replica": 1,
+  "seed": 2026122546,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_scalar_brem_m030_r2",
+  "point": "mb_scalar_brem_m030",
+  "replica": 2,
+  "seed": 2026122547,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_scalar_brem_m030_r3",
+  "point": "mb_scalar_brem_m030",
+  "replica": 3,
+  "seed": 2026122548,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_scalar_brem_m030_r4",
+  "point": "mb_scalar_brem_m030",
+  "replica": 4,
+  "seed": 2026122549,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_scalar_brem_m030_r5",
+  "point": "mb_scalar_brem_m030",
+  "replica": 5,
+  "seed": 2026122550,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_scalar_brem_m030_r6",
+  "point": "mb_scalar_brem_m030",
+  "replica": 6,
+  "seed": 2026122551,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref_w/mb_scalar_brem_m030_r7",
+  "point": "mb_scalar_brem_m030",
+  "replica": 7,
+  "seed": 2026122552,
+  "max_trials": 60000000
+ },
+ {
+  "stem": "ref/he_scalar_brem_window_cuboid_m030",
+  "point": "he_scalar_brem_window_cuboid_m030",
+  "seed": 2026122553,
+  "samplesize": 500000,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_window_cuboid_m030_p00",
+  "point": "he_scalar_brem_window_cuboid_m030",
+  "part": 0,
+  "n_parts": 4,
+  "seed": 2026122554,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_window_cuboid_m030_p01",
+  "point": "he_scalar_brem_window_cuboid_m030",
+  "part": 1,
+  "n_parts": 4,
+  "seed": 2026122555,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_window_cuboid_m030_p02",
+  "point": "he_scalar_brem_window_cuboid_m030",
+  "part": 2,
+  "n_parts": 4,
+  "seed": 2026122556,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_window_cuboid_m030_p03",
+  "point": "he_scalar_brem_window_cuboid_m030",
+  "part": 3,
+  "n_parts": 4,
+  "seed": 2026122557,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_window_cuboid_m030_r0",
+  "point": "he_scalar_brem_window_cuboid_m030",
+  "replica": 0,
+  "seed": 2026122558,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_window_cuboid_m030_r1",
+  "point": "he_scalar_brem_window_cuboid_m030",
+  "replica": 1,
+  "seed": 2026122559,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_window_cuboid_m030_r2",
+  "point": "he_scalar_brem_window_cuboid_m030",
+  "replica": 2,
+  "seed": 2026122560,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_window_cuboid_m030_r3",
+  "point": "he_scalar_brem_window_cuboid_m030",
+  "replica": 3,
+  "seed": 2026122561,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_window_cuboid_m030_r4",
+  "point": "he_scalar_brem_window_cuboid_m030",
+  "replica": 4,
+  "seed": 2026122562,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_window_cuboid_m030_r5",
+  "point": "he_scalar_brem_window_cuboid_m030",
+  "replica": 5,
+  "seed": 2026122563,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_window_cuboid_m030_r6",
+  "point": "he_scalar_brem_window_cuboid_m030",
+  "replica": 6,
+  "seed": 2026122564,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_window_cuboid_m030_r7",
+  "point": "he_scalar_brem_window_cuboid_m030",
+  "replica": 7,
+  "seed": 2026122565,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref/he_scalar_brem_cut_cuboid_m030",
+  "point": "he_scalar_brem_cut_cuboid_m030",
+  "seed": 2026122566,
+  "samplesize": 500000,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_cut_cuboid_m030_p00",
+  "point": "he_scalar_brem_cut_cuboid_m030",
+  "part": 0,
+  "n_parts": 4,
+  "seed": 2026122567,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_cut_cuboid_m030_p01",
+  "point": "he_scalar_brem_cut_cuboid_m030",
+  "part": 1,
+  "n_parts": 4,
+  "seed": 2026122568,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_cut_cuboid_m030_p02",
+  "point": "he_scalar_brem_cut_cuboid_m030",
+  "part": 2,
+  "n_parts": 4,
+  "seed": 2026122569,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_s/he_scalar_brem_cut_cuboid_m030_p03",
+  "point": "he_scalar_brem_cut_cuboid_m030",
+  "part": 3,
+  "n_parts": 4,
+  "seed": 2026122570,
+  "samplesize": 125000,
+  "max_trials": 2500000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cut_cuboid_m030_r0",
+  "point": "he_scalar_brem_cut_cuboid_m030",
+  "replica": 0,
+  "seed": 2026122571,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cut_cuboid_m030_r1",
+  "point": "he_scalar_brem_cut_cuboid_m030",
+  "replica": 1,
+  "seed": 2026122572,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cut_cuboid_m030_r2",
+  "point": "he_scalar_brem_cut_cuboid_m030",
+  "replica": 2,
+  "seed": 2026122573,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cut_cuboid_m030_r3",
+  "point": "he_scalar_brem_cut_cuboid_m030",
+  "replica": 3,
+  "seed": 2026122574,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cut_cuboid_m030_r4",
+  "point": "he_scalar_brem_cut_cuboid_m030",
+  "replica": 4,
+  "seed": 2026122575,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cut_cuboid_m030_r5",
+  "point": "he_scalar_brem_cut_cuboid_m030",
+  "replica": 5,
+  "seed": 2026122576,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cut_cuboid_m030_r6",
+  "point": "he_scalar_brem_cut_cuboid_m030",
+  "replica": 6,
+  "seed": 2026122577,
+  "max_trials": 10000000
+ },
+ {
+  "stem": "ref_w/he_scalar_brem_cut_cuboid_m030_r7",
+  "point": "he_scalar_brem_cut_cuboid_m030",
+  "replica": 7,
+  "seed": 2026122578,
+  "max_trials": 10000000
+ }
+]

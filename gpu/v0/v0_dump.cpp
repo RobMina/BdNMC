@@ -36,10 +36,15 @@
 #undef private
 
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <string>
+
+// file-scope functions of Scalar_Mediator.cpp and SignalDecay.cpp that no header declares
+double sigma_pp(double s);
+double decay_probability(double t1, double t2, double lifetime);
 
 static void ray(int k, double scale, double &px, double &py, double &pz) {
     px = scale * 0.01 * std::sin(1.7 * k);
@@ -415,6 +420,70 @@ int main() {
                                         brem_split_pseudoscalar(z, pt, ps.ma, ps.gq), pb.d2N_proton_brem_to_out(z, pt));
                         }
                 }
+            }
+        }
+    }
+    // Dark_Scalar: the widths (namespace Dark_Scalar) on a mass grid, the loop form factor, Scalar_Mediator's sigma_pp
+    // fit, its splitting and brem integrand on a (z, pT) grid and S_width, with the model read from a card
+    // (BDNMC_V0_SCALAR_CARD, default ../gpu/phase0/cards/smoke/scalar_brem.dat); Generic_Bremsstrahlung's adaptive
+    // rate over two windows; SignalDecay's decay_probability
+    {
+        const char *cp = std::getenv("BDNMC_V0_SCALAR_CARD");
+        std::string card = cp ? cp : "../gpu/phase0/cards/smoke/scalar_brem.dat";
+        std::ifstream ifs(card);
+        if (!ifs.good()) {
+            std::fprintf(stderr, "v0_dump: %s not found, its scalar_* entries skipped\n", card.c_str());
+        } else {
+            std::streambuf *out = std::cout.rdbuf(nullptr);  // Parameter and Model report on stdout
+            Parameter par(ifs);
+            Scalar_Mediator sm(par);
+            bool ok = sm.Set_Model_Parameters(par);
+            std::cout.rdbuf(out);
+            if (!ok) {
+                std::fprintf(stderr, "v0_dump: %s lacks the scalar parameters, scalar_* entries skipped\n",
+                             card.c_str());
+            } else {
+                std::printf("scalar_model %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", sm.m_S, sm.epsilon_l,
+                            sm.epsilon_q, sm.epsilon_W, sm.E_beam, sm.S_width(), sm.S_to_2lepton_width(MASS_ELECTRON));
+                const double el = 1e-4, eq = 2e-4, ew = 3e-4;
+                for (double ms : {0.0009, 0.0011, 0.01, 0.2, 0.2116, 0.3, 1.0, 3.0, 3.6, 10.0, 200.0}) {
+                    std::printf("scalar_width %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", ms, el, eq, ew,
+                                Dark_Scalar::S_to_2leptons(el, ms, MASS_ELECTRON),
+                                Dark_Scalar::S_to_2leptons(el, ms, MASS_MUON),
+                                Dark_Scalar::S_to_2leptons(el, ms, MASS_TAU), Dark_Scalar::S_to_2photon(el, eq, ew, ms));
+                }
+                for (double x : {1e-6, 0.1, 0.5, 1.0, 1.5, 10.0, 1e4, 1e8}) {
+                    std::complex<double> f = Dark_Scalar::form_factor(x);
+                    std::printf("scalar_ff %.17g %.17g %.17g\n", x, f.real(), f.imag());
+                }
+                for (int i = 0; i <= 20; i++) {
+                    double s = 1.0 * std::pow(1.5, i);
+                    std::printf("scalar_sigma_pp %.17g %.17g\n", s, sigma_pp(s));
+                }
+                for (int i = 0; i <= 8; i++)
+                    for (int j = 0; j <= 8; j++) {
+                        double z = 0.1 + 0.8 * i / 8.0, pt = 1.0 * j / 8.0;
+                        std::printf("scalar_brem %.17g %.17g %.17g %.17g\n", z, pt,
+                                    sm.differential_splitting_probability(z, pt), sm.sigma_brem_differential(z, pt));
+                    }
+                using namespace std::placeholders;
+                std::function<double(double, double)> f = std::bind(&Scalar_Mediator::sigma_brem_differential, &sm,
+                                                                     _1, _2);
+                Particle S(sm.m_S);
+                const double wins[2][4] = {{0.1, 0.9, 0.0, 1.0}, {0.3, 0.7, 0.1, 0.6}};
+                for (const auto &w : wins) {
+                    std::cout.rdbuf(nullptr);  // the adaptive cubature reports its steps on stdout
+                    Generic_Bremsstrahlung gb(S, sm.E_beam, w[2], w[3], w[0], w[1], "Dark_Bremsstrahlung", f);
+                    std::cout.rdbuf(out);
+                    std::printf("scalar_rate %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", sm.E_beam, w[0], w[1],
+                                w[2], w[3], gb.Prod_Rate(), sigma_pp(2 * MASS_PROTON * (sm.E_beam + 2 * MASS_PROTON)));
+                }
+                for (double tau : {1e-12, 1e-9, 1e-7, 1e-4, 1.0})
+                    for (double t1 : {1e-9, 1.6e-6})
+                        for (double dt : {1e-12, 1e-10, 3e-8}) {
+                            std::printf("scalar_decay_prob %.17g %.17g %.17g %.17g\n", t1, t1 + dt, tau,
+                                        decay_probability(t1, t1 + dt, tau));
+                        }
             }
         }
     }

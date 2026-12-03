@@ -8,6 +8,10 @@ Pion_Inelastic writes `DM`, `Recoil_DM`, `Delta`, the nucleon (`Proton`, `Neutro
 `pi-`): the pion goes in the `electron` array (the particle its cuts act on), the Delta and the nucleon in their own
 arrays, the pion's name in `pion_name`.
 Pseudoscalar_Mediator writes an unnamed beam-proton line (skipped), `Pseudoscalar` (its parent) and `Electron`.
+Dark_Scalar writes `Dark_Scalar` (kept as both the DM and the parent) and its decay leptons, `Decay_Electron` and
+`Decay_Positron` or `Decay_Muon` and `Decay_Antimuon`, each when its path in the detector is > 0: the first in the
+`electron` array, the second in `lepton2`, the first's name in `lepton_name`; the vertex is the leptons' origin
+(the decay point). A scalar whose two leptons are not both written is an error.
 Particle line: name E px py pz m x0 y0 z0 t0 x1 y1 z1 t1 KE p*c0 p*c1 (Particle::report).
 Usage: extract_stock.py <events.dat> <out.npz>
 """
@@ -21,6 +25,7 @@ PARENTS = ("pion", "eta", "rho", "omega", "phi")
 MEDIATORS = ("V", "Pseudoscalar")  # the event's parent when there is no meson (brem)
 PIONS = ("pi0", "pi+", "pi-")
 NUCLEONS = ("Proton", "Neutron")  # Pion_Inelastic's names (Nucleon_Scatter writes proton, neutron)
+LEPTONS1, LEPTONS2 = ("Decay_Electron", "Decay_Muon"), ("Decay_Positron", "Decay_Antimuon")  # Dark_Scalar
 
 
 def extract(path):
@@ -29,6 +34,7 @@ def extract(path):
     the DM). Its name is kept in `target_name` when it is not an electron."""
     e, dm, par, vtx, names = [], [], [], [], []
     delta, nucleon = [], []
+    l2, l2_after = [], []  # Dark_Scalar: second lepton, and the number of first leptons before it
     last_dm = last_pion = None
     prev = None
     with open(path) as f:
@@ -43,7 +49,12 @@ def extract(path):
                 continue
             tok = line.split()
             name = tok[0]
-            if name in PARENTS or (name in MEDIATORS and last_pion is None):
+            if name == "Dark_Scalar":
+                last_dm = last_pion = [float(x) for x in tok[1:5]]
+            elif name in LEPTONS2:
+                l2.append([float(x) for x in tok[1:5]])
+                l2_after.append(len(e))
+            elif name in PARENTS or (name in MEDIATORS and last_pion is None):
                 last_pion = [float(x) for x in tok[1:5]]
             elif name == "DM":
                 last_dm = [float(x) for x in tok[1:5]]
@@ -51,7 +62,7 @@ def extract(path):
                 delta.append([float(x) for x in tok[1:5]])
             elif name in NUCLEONS:
                 nucleon.append([float(x) for x in tok[1:5]])
-            elif name in ("electron", "Electron", "proton", "neutron") + PIONS or (
+            elif name in ("electron", "Electron", "proton", "neutron") + PIONS + LEPTONS1 or (
                     prev == "Recoil_DM" and name not in MEDIATORS + ("Recoil_DM",)):
                 if last_dm is None or last_pion is None:
                     raise ValueError(f"{name} without DM/pion: {line!r}")
@@ -62,6 +73,10 @@ def extract(path):
                 par.append(last_pion)
             prev = name
     out = {"electron": np.array(e), "dm": np.array(dm), "parent": np.array(par), "vertex": np.array(vtx)}
+    if any(n in LEPTONS1 for n in names) or l2:  # Dark_Scalar: one lepton pair per accepted scalar
+        if len(l2) != len(e) or l2_after != list(range(1, len(e) + 1)):
+            raise ValueError(f"{path}: {len(e)} first and {len(l2)} second decay leptons, not in pairs")
+        return out | {"lepton2": np.array(l2), "lepton_name": np.array(names)}
     if delta:  # Pion_Inelastic: one Delta, nucleon and pion per accepted DM
         if not (len(delta) == len(nucleon) == len(e)):
             raise ValueError(f"{path}: {len(delta)} Delta, {len(nucleon)} nucleon and {len(e)} pion lines")

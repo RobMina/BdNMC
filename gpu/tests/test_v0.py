@@ -411,3 +411,37 @@ def test_pseudoscalar(dump):
     b = dump["ps_brem_d2N"]
     close(ps.split(b[:, 1], b[:, 2], ma, gq), b[:, 3])
     close(np.array([float(ps.d2N(z, pt, E0, ma, gq)) for E0, z, pt in b[:, :3]]), b[:, 4], 10.0)
+
+
+def test_scalar(dump):
+    if "scalar_model" not in dump:
+        pytest.skip("v0_dump.txt predates the Dark_Scalar entries (rebuild the harness)")
+    from bdnmc_jax import scalar
+    m_s, el, eq, ew, E, width, w_ee = dump["scalar_model"][0]
+    assert scalar.s_width(m_s, el, eq, ew) == pytest.approx(width, rel=1e-12)
+    assert scalar.s_to_2leptons(el, m_s, Me) == pytest.approx(w_ee, rel=1e-12)
+    for ms, l_, q_, w_, ee, mm, tt, gg in dump["scalar_width"]:
+        got = (scalar.s_to_2leptons(l_, ms, Me), scalar.s_to_2leptons(l_, ms, scalar.mmu),
+               scalar.s_to_2leptons(l_, ms, scalar.MASS_TAU), scalar.s_to_2photon(l_, q_, w_, ms))
+        # betha^3 cancels just above threshold (0.2116 GeV for the muon): condition ~ 3 / (1 - (2m/m_S)^2); the
+        # photon amplitudes (complex logs, std::pow of a complex) may partly cancel in their sum
+        for g, r, m_l in zip(got, (ee, mm, tt, gg), (Me, scalar.mmu, scalar.MASS_TAU, None)):
+            cond = 1e3 if m_l is None else 3 / abs(1 - (2 * m_l / ms) ** 2) if ms > 2 * m_l else 1.0
+            close(g, r, cond)
+    for x, re, im in dump["scalar_ff"]:
+        f = scalar.form_factor(x)
+        close(f.real, re, 1e3)  # the log of (1 + r) / (1 - r) loses digits as x -> 1+ and x -> inf
+        assert f.imag == pytest.approx(im, rel=1e-12, abs=1e-300)
+    s = dump["scalar_sigma_pp"]
+    close(scalar.sigma_pp(s[:, 0]), s[:, 1], 1e2)  # Z + B log^2 - C2 (...) cancels near its minimum
+    b = dump["scalar_brem"]
+    close(scalar.split(b[:, 0], b[:, 1], m_s, eq), b[:, 2])
+    close(scalar.d2N(b[:, 0], b[:, 1], E, m_s, eq), b[:, 3], 1e3)  # E_beam - E_S + m_p cancels mildly at large z
+    for E0, z0, z1, p0, p1, rate, stot in dump["scalar_rate"]:
+        dist = scalar.ScalarBrem(E0, z0, z1, p0, p1, eps_q=eq)
+        assert scalar.sig_tot(E0) == pytest.approx(stot, rel=1e-12)
+        assert dist.v_prod_rate(None, m_s) == pytest.approx(rate / stot, rel=1e-11)
+    d = dump["scalar_decay_prob"]
+    t1, t2, tau = (jnp.asarray(d[:, k]) for k in range(3))
+    # exp(-t2 / tau) - exp(-t1 / tau) cancels for (t2 - t1) << tau: condition ~ tau / (t2 - t1)
+    close(scalar.decay_probability(t1, t2, tau), d[:, 3], np.maximum(1.0, d[:, 2] / (d[:, 1] - d[:, 0])))

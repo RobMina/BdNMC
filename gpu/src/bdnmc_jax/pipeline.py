@@ -26,7 +26,7 @@ import numpy as np
 
 from . import (branching, brem, card as cardmod, decay, detector, electron, nucleon, offshell, output, parents, particle_list,
                inelastic_nucleon, pion_inelastic, pseudoscalar,
-               rng)
+               rng, scalar)
 from . import PRECISION
 from .constants import MASS_ELECTRON as Me, MASS_PION_NEUTRAL, MASS_ETA, momega, mphi, mrho, pi, speed_of_light
 from .kinematics import momentum, phi, rotate_y, rotate_z, theta
@@ -42,7 +42,8 @@ class Channel:
     m_v: float
     m_dm: float
     # "meson": meson -> gamma V(-> chi chi); "list": the same with parents from a particle_list file;
-    # "brem": proton bremsstrahlung V -> chi chi
+    # "brem": proton bremsstrahlung V -> chi chi; "scalar": Dark_Scalar's bremsstrahlung scalar, itself the
+    # candidate (it decays in the detector)
     kind: str = "meson"
     rows: object = None  # particle_list rows (N, 7), kind "list" only
     offshell: object = None  # offshell.OffShell when the meson decays through V* (meson and list kinds)
@@ -120,8 +121,12 @@ def setup(card, parent_sampler="stock", closed=None):
 def _detector_and_signal(card, parent_sampler):
     if parent_sampler not in PARENT_SAMPLERS:
         raise ValueError(f"parent_sampler {parent_sampler!r} not in {PARENT_SAMPLERS}")
-    if card.model not in ("Dark_Photon", "Dark_Photon_DM", "Pseudoscalar_Mediator"):
+    if card.model not in ("Dark_Photon", "Dark_Photon_DM", "Pseudoscalar_Mediator", "Dark_Scalar"):
         raise NotImplementedError(f"model {card.model}")
+    if card.model == "Dark_Scalar":
+        if card.signal_channel != scalar.SIGNAL_CHANNEL:  # Scalar_Mediator::Prepare_Signal_Channel knows only this one
+            raise NotImplementedError(f"Dark_Scalar with signal channel {card.signal_channel}")
+        return detector.from_card(card), scalar.build(card)
     if card.model == "Pseudoscalar_Mediator":
         if card.signal_channel != "NCE_electron":  # Pseudoscalar::Prepare_Signal_Channel knows only this one
             raise NotImplementedError(f"Pseudoscalar_Mediator with signal channel {card.signal_channel}")
@@ -185,6 +190,8 @@ def _offset(ch):
 def _channel_body(card, ch, parent_sampler):
     if card.model == "Pseudoscalar_Mediator":
         return _pseudoscalar_channel(card, ch, parent_sampler)
+    if card.model == "Dark_Scalar":
+        return _scalar_channel(card, ch, parent_sampler)
     if ch.production_channel in ("V_decay", "Brem_V") and ch.production_distribution == "proton_brem":
         return _brem_channel(card, ch, parent_sampler)
     if ch.production_channel not in MESONS:
@@ -299,6 +306,70 @@ def _pseudoscalar_channel(card, ch, parent_sampler):
     return Channel("Proton_Bremsstrahlung_Pseudoscalar", ma, dist, fmax, vnum, ma, mchi, kind="brem", both_dm=True)
 
 
+def _scalar_channel(card, ch, parent_sampler):
+    """Scalar_Mediator::Prepare_Production_Channel: proton_brem only, with a BeamDistribution parent; Vnum =
+    Generic_Bremsstrahlung's rate / sigma_pp(2 m_p (E + 2 m_p)) x POT. Refused (not validated): a position offset
+    (stock's Generic_Bremsstrahlung would not carry it to the scalar, which starts at the origin), a timing cut, the
+    envelope sampler."""
+    if ch.production_channel != "proton_brem":
+        raise NotImplementedError(f"Dark_Scalar with production channel {ch.production_channel}")
+    if ch.production_distribution not in ("proton_beam", "proton_brem", "proton_brem_baryonic"):
+        raise ValueError(f"production_distribution {ch.production_distribution!r}: stock's Model.cpp throws "
+                         "(proton_brem needs a beam distribution, e.g. proton_beam)")
+    if parent_sampler != "stock":
+        raise NotImplementedError("parent_sampler 'envelope' is not validated for Dark_Scalar")
+    if _offset(ch) is not None or card.timing_cut > 0:
+        raise NotImplementedError("Dark_Scalar with a position_offset or a timing_cut is not validated")
+    m_s, _, eps_q, _ = scalar.params(card)
+    dist = scalar.ScalarBrem(card.beam_energy, ch.zmin, ch.zmax, ch.ptmin, ch.ptmax, eps_q=eps_q)
+    dist.check()
+    vnum = dist.v_prod_rate(None, m_s) * card.pot
+    fmax = float(dist.find_fmax(m_s))
+    return Channel("Dark_Bremsstrahlung_Scalar", m_s, dist, fmax, vnum, m_s, m_s, kind="scalar")
+
+
+def _scalar_block(det, sc, ch, seed, chan_index, block_index, n_valid, cap):
+    """Pass 1 for one Dark_Scalar block: the scalars (Generic_Bremsstrahlung), those crossing the detector
+    (Generic_Bremsstrahlung::GenDM's det_int > 0) as candidates with SignalDecay_2's probability, and for each its
+    decay vertex, channel and leptons, drawn ahead of the accept like a scatter's recoil. One candidate slot per
+    trial (slot = trial). Fields as _block's: `dm`, `parent` and `mediator` are the scalar, `electron` the first
+    lepton (Decay_Electron or Decay_Muon), `lepton2` the second, `decay_channel` 0 (ee) or 1 (mu mu),
+    `lepton_crossing` each lepton's detector entry and exit, (0, 0) when its path is 0 (stock writes a lepton when
+    its path is > 0)."""
+    n = rng.BLOCK
+    key = rng.block_key(seed, chan_index, block_index)
+    med, pinfo = brem.sample_block(ch.dist, key, n, ch.fmax, ch.m_v)
+    valid = jnp.arange(n) < n_valid
+    L, t_in, t_out = detector.ldet(det, jnp.zeros((n, 3)), med[:, 1:])
+    hit = (L > 0) & valid
+    prob = scalar.probability(sc, med, hit, t_in, t_out)
+    idx = jnp.nonzero(hit, size=cap, fill_value=n)[0]
+    count = jnp.sum(hit)
+    safe = jnp.minimum(idx, n - 1)
+    cdm, ct_in, ct_out = med[safe], t_in[safe], t_out[safe]
+    u_acc = rng.uniform(key, rng.ACCEPT, (n,))[safe]
+    u_time = rng.uniform(key, rng.POSITION, (n,))[safe]
+    u_dec = rng.uniform(key, rng.SIGNAL_DECAY, (n, 3))[safe]
+    live = prob[safe] > 0
+    vtx, chan, l1, l2 = scalar.decay(sc, cdm, ct_in, ct_out, u_time, u_dec[:, 0], u_dec[:, 1], u_dec[:, 2])
+    L1, a1, b1 = detector.ldet(det, vtx[:, :3], l1[:, 1:])
+    L2, a2, b2 = detector.ldet(det, vtx[:, :3], l2[:, 1:])
+    a1, b1 = jnp.where(L1 > 0, a1, 0.0), jnp.where(L1 > 0, b1, 0.0)  # (0, 0): no path, the lepton is not written
+    a2, b2 = jnp.where(L2 > 0, a2, 0.0), jnp.where(L2 > 0, b2, 0.0)
+    e_finite = jnp.isfinite(l1).all(axis=-1) & jnp.isfinite(l2).all(axis=-1) & jnp.isfinite(vtx).all(axis=-1)
+    row = jnp.arange(cap) < count
+    return {
+        "count": count, "prob_sum": jnp.sum(prob), "parent_info": pinfo,
+        "slot": idx, "trial": safe, "prob": prob[safe], "u_acc": u_acc, "ang_ok": live,
+        "recoil_done": jnp.ones(cap, bool), "e_finite": e_finite,
+        "recoil_ok": jnp.asarray(True), "e_ok": jnp.all(~(row & live) | e_finite),
+        "ldet_ok": jnp.all(~valid | ~jnp.isnan(L)),
+        "dm": cdm, "electron": l1, "recoil_dm": jnp.zeros_like(cdm), "vertex": vtx,
+        "parent": cdm, "mediator": cdm, "L": L[safe], "crossing": jnp.stack([ct_in, ct_out], axis=-1),
+        "lepton2": l2, "decay_channel": chan, "lepton_crossing": jnp.stack([a1, b1, a2, b2], axis=-1),
+    }
+
+
 def _recoil(sc, key, key_phi, dm, live, u_pos, t_in, t_out, origin=None, max_rounds=10_000):
     """Electron_Scatter::scatterevent + the bookkeeping of probscatter(partlist): recoil electron, Recoil_DM and
     the interaction point, for each candidate DM (rows of dm (k, 4); `origin` (k, 4) x, y, z, t, default zero).
@@ -370,6 +441,8 @@ def _meson_decay(ch, key, par, n, pinfo):
 
 def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
     """Pass 1 for one block. Returns per-block sums and up to `cap` candidates (fixed shape, `count` valid)."""
+    if ch.kind == "scalar":
+        return _scalar_block(det, sc, ch, seed, chan_index, block_index, n_valid, cap)
     n = rng.BLOCK
     key = rng.block_key(seed, chan_index, block_index)
     origin, m_med = None, None
@@ -507,14 +580,16 @@ def blocks_batch(det, sc, ch, e_density, seed, chan_index, block_indices, n_vali
 
 CANDIDATE_KEYS = ("block", "trial", "slot", "prob", "u_acc", "ang_ok", "dm", "electron", "recoil_dm", "vertex",
                   "parent", "mediator", "L", "crossing", "origin", "med_mass", "channel", "timing", "target", "delta",
-                  "nucleon", "species")
+                  "nucleon", "species", "lepton2", "decay_channel", "lepton_crossing")
 # origin: particle_list channels and position offsets; med_mass: off-shell decays; channel: cards with several
 # channels, where every channel's rows carry all of these keys (_uniform); timing: cards with a timing_cut;
 # target: NCE_nucleon (0 proton, 1 neutron; coherent, the material's index; `electron` then holds that target);
-# delta, nucleon, species: Pion_Inelastic (`electron` then holds the pion; species indexes pion_inelastic.SPECIES)
+# delta, nucleon, species: Pion_Inelastic (`electron` then holds the pion; species indexes pion_inelastic.SPECIES);
+# lepton2, decay_channel, lepton_crossing: Dark_Scalar (`electron` then holds the first lepton, `dm` the scalar)
 
 
-PRODUCTION_CHANNEL = {"Proton_Bremsstrahlung_Pseudoscalar": "Proton_Bremsstrahlung"}  # the card's name, by Channel.name
+PRODUCTION_CHANNEL = {"Proton_Bremsstrahlung_Pseudoscalar": "Proton_Bremsstrahlung",
+                      "Dark_Bremsstrahlung_Scalar": "proton_brem"}  # the card's name, by Channel.name
 
 CHECK_KEYS = ("count", "parent_info", "prob_sum", "recoil_ok", "e_ok", "ldet_ok")  # per block; copied to the host every batch
 
@@ -765,8 +840,9 @@ def events(card_path, n_trials, seed=None, weighted=False, batch=8, cap=1024, pa
     stats = {}
     run, batches = _pass1(card_path, n_trials, seed, None, batch, cap, parent_sampler, (), stats)
     chans = run["chans"]
-    # a one-channel brem run's parent is its V, so `parent` repeats `mediator` and is not copied
-    brem_only = len(chans) == 1 and chans[0].kind == "brem"
+    # a one-channel brem run's parent is its V (Dark_Scalar: the scalar), so `parent` repeats `mediator` and is not
+    # copied
+    brem_only = len(chans) == 1 and chans[0].kind in ("brem", "scalar")
     keys = [k for k in CANDIDATE_KEYS if k != "block" and not (k == "parent" and brem_only)]
     kept, resident = [], 0
     for chunk, used_cap, out, rows, dev, c in batches:

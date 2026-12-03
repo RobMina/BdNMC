@@ -48,10 +48,13 @@ from .pion_inelastic import MDELTA, SPECIES
 # start with the V). Channel name in the summary file: DMGenerator::Channel_Name.
 PARENT = {"pi0_decay": ("pion", MASS_PION_NEUTRAL), "eta_decay": ("eta", MASS_ETA), "rho_decay": ("rho", mrho),
           "omega_decay": ("omega", momega), "phi_decay": ("phi", mphi), "V_decay": None, "Brem_V": None,
-          "Proton_Bremsstrahlung": ("", 0.0)}
+          "Proton_Bremsstrahlung": ("", 0.0), "proton_brem": None}
 # Pseudoscalar_Mediator's parent line is the BeamDistribution proton as stock writes it: no name, mass 0, momentum
 # sqrt(E_beam^2 - m_p^2) along z (Proton_Brem::GenDM pushes it unrotated); its DMGenerator's Channel_Name is empty
-CHANNEL_NAME = {"V_decay": "Dark_Bremsstrahlung", "Brem_V": "Dark_Bremsstrahlung", "Proton_Bremsstrahlung": ""}
+CHANNEL_NAME = {"V_decay": "Dark_Bremsstrahlung", "Brem_V": "Dark_Bremsstrahlung", "Proton_Bremsstrahlung": "",
+                "proton_brem": "Dark_Bremsstrahlung"}  # proton_brem: Dark_Scalar's Generic_Bremsstrahlung
+# Dark_Scalar's decay leptons by decay channel (scalar.CHANNELS): (name, PDG code) of the first and second
+SCALAR_LEPTONS = ((("Decay_Electron", 11), ("Decay_Positron", -11)), (("Decay_Muon", 13), ("Decay_Antimuon", -13)))
 FORMAT = "bdnmc-jax-events/1"
 # the recoiling target particle (candidate field `electron`): NCE_electron's electron, or NCE_nucleon's nucleon or
 # nucleus by the `target` field: (name, mass, PDG code). Nucleon_Scatter names a nucleon "proton" or "neutron" and,
@@ -99,7 +102,7 @@ def target_masses(res, rows=None):
     return table[idx]
 HDF5_KEYS = ("block", "trial", "slot", "prob", "L", "dm", "electron", "recoil_dm", "vertex", "mediator", "parent",
              "crossing", "origin", "med_mass", "channel", "timing", "target", "delta", "nucleon",
-             "species")  # per accepted DM, after event and weight;
+             "species", "lepton2", "decay_channel", "lepton_crossing")  # per accepted DM, after event and weight;
 # channel: index into the run's channels (attribute `channels`), cards with several production channels only
 
 
@@ -186,8 +189,13 @@ def _particle(name, p4, m, origin, end, cross=(0.0, 0.0)):
 
 
 def _model_report(card, fmt):
-    """Model::Report: Kinetic_Mixing's m_V m_chi epsilon alpha_D, Pseudoscalar's m_a m_chi g_chi g_quark g_e."""
-    if card.model == "Pseudoscalar_Mediator":
+    """Model::Report: Kinetic_Mixing's m_V m_chi epsilon alpha_D, Pseudoscalar's m_a m_chi g_chi g_quark g_e,
+    Scalar_Mediator's m_S epsilon_q epsilon_l epsilon_W Gamma_S."""
+    if card.model == "Dark_Scalar":
+        from . import scalar
+        m_s, eps_l, eps_q, eps_w = scalar.params(card)
+        vals = (m_s, eps_q, eps_l, eps_w, scalar.s_width(m_s, eps_l, eps_q, eps_w))
+    elif card.model == "Pseudoscalar_Mediator":
         vals = [card.get(k) for k in ("dark_mediator_mass", "dark_matter_mass", "g_chi", "g_quark",
                                       "g_pseudoscalar_electron")]
     else:
@@ -236,6 +244,12 @@ def write_text(res, path, summary_path=None, run=None):
             # weighted: stock prints the event's scatter probability (pMax, reset per DM) after the event number
             head = f"event {event[i]}" + (f" {_g10(c['prob'][r0])}" if res.get("weighted") else "")
             lines = [head + "\n"]
+            if card.model == "Dark_Scalar":
+                lines += _scalar_lines(c, rows[i:j], card)
+                lines.append(f"endevent {event[i]}\n\n")
+                f.write("".join(lines))
+                i = j
+                continue
             o = tuple(c["origin"][r0]) if "origin" in c else zero4
             ci = int(c["channel"][r0]) if "channel" in c else 0
             parent = parents[ci]
@@ -284,6 +298,27 @@ def write_text(res, path, summary_path=None, run=None):
                         f"{card.efficiency:g} {n_events} {ch['vnum']:g} {res['vnum']:g}\n")
             f.write(f"Total {rep} {res['se']:g} {card.signal_channel} {card.pot:g} {card.efficiency:g} {n_events} \n")
     return n_events
+
+
+def _scalar_lines(c, rows, card):
+    """A Dark_Scalar event as stock writes it (Generic_Bremsstrahlung pushes the scalar, Two_Body_Decay_Gen its
+    leptons, record_parent false): `Dark_Scalar` from (0, 0, 0, 0) to the decay vertex with its detector entry and
+    exit, then each lepton whose path in the detector is > 0, from the vertex, end zero, with its own entry and exit
+    (Ldet from inside: entry 0)."""
+    from . import scalar
+    m_s = scalar.params(card)[0]
+    zero4 = (0.0, 0.0, 0.0, 0.0)
+    out = []
+    for r in rows:
+        v = tuple(c["vertex"][r])
+        out.append(_particle("Dark_Scalar", c["dm"][r], m_s, zero4, v, tuple(c["crossing"][r])))
+        ch = int(c["decay_channel"][r])
+        m_l = scalar.CHANNELS[ch][2]
+        lc = c["lepton_crossing"][r]
+        for (name, _), p4, cr in zip(SCALAR_LEPTONS[ch], (c["electron"][r], c["lepton2"][r]), (lc[:2], lc[2:])):
+            if cr[1] > cr[0]:
+                out.append(_particle(name, p4, m_l, v, zero4, tuple(cr)))
+    return out
 
 
 def write_hdf5(res, path, extra_attrs=None):
@@ -364,6 +399,9 @@ def write_hepevt(res, path, origin=(0.0, 0.0, 0.0), rotation=None, length_unit="
     _refuse_events(card)
     c = res["candidates"]
     rows, event = accepted_events(res)
+    if card.model == "Dark_Scalar":
+        return _scalar_hepevt(res, c, rows, event, path, origin, rotation, length_unit, time_unit, links,
+                              per_interaction)
     targets = _targets(res) if "target" in c else None
     rot = np.eye(3) if rotation is None else np.asarray(rotation, dtype=float)
     vtx = np.asarray(c["vertex"], dtype=float)[rows]
@@ -399,5 +437,34 @@ def write_hepevt(res, path, origin=(0.0, 0.0, 0.0), rotation=None, length_unit="
                              f"{g(mass)} {x}\n")
                 lines.append(f"{dm_status} {dm_pdg} {links} {g(pd[r, 0])} {g(pd[r, 1])} {g(pd[r, 2])} {g(d4[r, 0])} "
                              f"{g(card.mass_dm)} {x}\n")
+            f.write("".join(lines))
+    return len(starts)
+
+
+def _scalar_hepevt(res, c, rows, event, path, origin, rotation, length_unit, time_unit, links, per_interaction):
+    """write_hepevt for Dark_Scalar: each accepted decay contributes its two leptons (status 1; PDG 11 and -11, or
+    13 and -13) at the decay vertex; no dark-sector line."""
+    from . import scalar
+    rot = np.eye(3) if rotation is None else np.asarray(rotation, dtype=float)
+    vtx = np.asarray(c["vertex"], dtype=float)[rows]
+    pos = (vtx[:, :3] - np.asarray(origin, dtype=float)) @ rot.T * LENGTH_UNITS[length_unit]
+    t = vtx[:, 3] * TIME_UNITS[time_unit]
+    l1, l2 = (np.asarray(c[k], dtype=float)[rows] for k in ("electron", "lepton2"))
+    p1, p2 = l1[:, 1:] @ rot.T, l2[:, 1:] @ rot.T
+    ch = np.asarray(c["decay_channel"])[rows]
+    if per_interaction:
+        starts = np.arange(len(event))
+    else:
+        starts = np.flatnonzero(np.r_[True, event[1:] != event[:-1]]) if len(event) else np.zeros(0, int)
+    ends = np.r_[starts[1:], len(event)]
+    g = "{:.10g}".format
+    with open(path, "w") as f:
+        for i, (a, b) in enumerate(zip(starts, ends)):
+            lines = [f"{i} {2 * (b - a)}\n"]
+            for r in range(a, b):
+                x = " ".join(g(v) for v in (*pos[r], t[r]))
+                m_l = scalar.CHANNELS[int(ch[r])][2]
+                for (_, pdg), p, e in zip(SCALAR_LEPTONS[int(ch[r])], (p1[r], p2[r]), (l1[r, 0], l2[r, 0])):
+                    lines.append(f"1 {pdg} {links} {g(p[0])} {g(p[1])} {g(p[2])} {g(e)} {g(m_l)} {x}\n")
             f.write("".join(lines))
     return len(starts)

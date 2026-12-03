@@ -104,16 +104,36 @@ def _theta(p4):
     return np.arccos(p4[:, 3] / np.linalg.norm(p4[:, 1:], axis=1))
 
 
-def variables(electron, dm, parent, vertex, mass=None):
+def variables(electron, dm, parent, vertex, mass=None, lepton2=None):
     """The V2 variables. `mass`: each row's target mass for a nucleon signal, whose energy E_e is then rebuilt from
-    its momentum (output.recoil_energy): a float32 run cannot hold a nucleus's T in its stored energy."""
+    its momentum (output.recoil_energy): a float32 run cannot hold a nucleus's T in its stored energy. `lepton2`
+    (Dark_Scalar, `electron` then the first decay lepton and `dm` the scalar): adds the second lepton's energy E_l2
+    and the leptons' opening angle open_angle."""
     # in float64 also for a float32 run: acos near 1 in float32 resolves angles only to ~3.5e-4 rad
     electron, dm, parent, vertex = (np.asarray(a, dtype=np.float64) for a in (electron, dm, parent, vertex))
     th = _theta(electron)
     e_e = electron[:, 0] if mass is None else output.recoil_energy(electron[:, 1:], mass)
-    return {"E_e": e_e, "theta_e": th, "E_e_theta_e2": electron[:, 0] * th ** 2, "E_chi": dm[:, 0],
-            "theta_chi": _theta(dm), "vertex_x": vertex[:, 0], "vertex_y": vertex[:, 1], "vertex_z": vertex[:, 2],
-            "parent_p": np.linalg.norm(parent[:, 1:], axis=1), "parent_theta": _theta(parent)}
+    out = {"E_e": e_e, "theta_e": th, "E_e_theta_e2": electron[:, 0] * th ** 2, "E_chi": dm[:, 0],
+           "theta_chi": _theta(dm), "vertex_x": vertex[:, 0], "vertex_y": vertex[:, 1], "vertex_z": vertex[:, 2],
+           "parent_p": np.linalg.norm(parent[:, 1:], axis=1), "parent_theta": _theta(parent)}
+    if lepton2 is not None:
+        l2 = np.asarray(lepton2, dtype=np.float64)
+        p1, p2 = electron[:, 1:], l2[:, 1:]
+        out |= {"E_l2": l2[:, 0],
+                "open_angle": np.arctan2(np.linalg.norm(np.cross(p1, p2), axis=1), np.sum(p1 * p2, axis=1))}
+    return out
+
+
+def channel_fraction(stock_names, port_channel, w):
+    """Dark_Scalar's mu mu fraction: stock's share of `Decay_Muon` events (binomial) against the port's weighted share
+    (its variance from the weights), and their pull."""
+    n = len(stock_names)
+    fs = float(np.mean(np.asarray(stock_names) == "Decay_Muon")) if n else 0.0
+    mu = np.asarray(port_channel) == 1
+    fp = float(w[mu].sum() / w.sum())
+    var_p = float(np.sum(w * w * (mu - fp) ** 2) / w.sum() ** 2)
+    sig = math.sqrt(fs * (1 - fs) / max(n, 1) + var_p)
+    return {"stock": fs, "port": fp, "pull": (fp - fs) / sig if sig > 0 else (0.0 if fp == fs else math.inf)}
 
 
 def chi2_test(xs, xp, w, nbins, min_expected):
@@ -183,7 +203,8 @@ def port_v2_sample(res):
     if len(res.get("channels", ())) > 1:
         w = w * pipeline.channel_scale(res, np.flatnonzero(live))  # rows of different channels, each at its own scale
     mass = output.target_masses(res, np.flatnonzero(live))
-    return variables(c["electron"][live], c["dm"][live], c["parent"][live], c["vertex"][live], mass), w
+    l2 = c["lepton2"][live] if "lepton2" in c else None
+    return variables(c["electron"][live], c["dm"][live], c["parent"][live], c["vertex"][live], mass, l2), w
 
 
 def main():
@@ -232,9 +253,14 @@ def main():
             continue
         xs_all = np.load(args.stock_dir / f"{stem}.npz")
         vs = variables(xs_all["electron"], xs_all["dm"], xs_all["parent"], xs_all["vertex"],
-                       stock_target_masses(xs_all, ROOT / "phase0" / "cards" / "ref" / f"{stem}.dat"))
+                       stock_target_masses(xs_all, ROOT / "phase0" / "cards" / "ref" / f"{stem}.dat"),
+                       xs_all["lepton2"] if "lepton2" in xs_all.files else None)
         vp, w = port_v2_sample(res)
         hist, tl = v2_tests(vs, vp, w, v2c)
+        if "channel_fraction" in v2c:  # Dark_Scalar's mu mu share, a tail-like pull
+            c = res["candidates"]
+            live = c["ang_ok"] & (c["prob"] > 0)
+            tl["channel_fraction"] = channel_fraction(xs_all["lepton_name"], c["decay_channel"][live], w)
         for name, h in hist.items():
             if "fail" in h:
                 fails.append(f"{stem} {name}: {h['fail']}")
