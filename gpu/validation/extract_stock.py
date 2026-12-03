@@ -165,12 +165,17 @@ def is_idm(path):
         return any(line.startswith("Dark_Matter_") for line in f)
 
 
+def extract_any(path):
+    """extract_idm for an Inelastic_Dark_Matter event file, else extract."""
+    return extract_idm(path) if is_idm(path) else extract(path)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("events", type=Path)
     ap.add_argument("out", type=Path)
     args = ap.parse_args()
-    d = extract_idm(args.events) if is_idm(args.events) else extract(args.events)
+    d = extract_any(args.events)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     np.savez(args.out, **d)
     print(f"{args.out}: {len(d['electron'])} rows")

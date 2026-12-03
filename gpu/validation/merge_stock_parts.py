@@ -13,7 +13,7 @@ import re
 
 import numpy as np
 
-from extract_stock import extract
+from extract_stock import extract_any
 
 ROOT = Path(__file__).resolve().parents[1]
 TRIALS = re.compile(r"^Number of trials = (\d+)", re.M)
@@ -46,7 +46,7 @@ def main():
                 raise ValueError(f"{run}: unfinished run")
             trials += int(TRIALS.search(text).group(1))
             acc += sum(float(x) for x in ACC.findall(text))
-            for k, v in extract(run / "events.dat").items():
+            for k, v in extract_any(run / "events.dat").items():
                 arrays[k].append(v)
             arrays["part"].append(np.full(len(arrays["electron"][-1]), m["part"], dtype=np.int32))
         d = {k: np.concatenate(v) for k, v in arrays.items()}
