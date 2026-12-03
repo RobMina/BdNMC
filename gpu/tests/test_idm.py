@@ -385,3 +385,38 @@ def test_theta_from_e4_float32():
                 tol = 1e-3 * th64 + 2e-6 + th64 * 4 * ulp / d
                 bad = np.abs(th32 - th64) > tol
                 assert not bad.any(), (name, k, E1, E4[bad], th32[bad], th64[bad])
+
+
+@pytest.mark.parametrize("extra", ["", "coherent true\n"])
+def test_scatter_float32_kinetic(tmp_path, extra):
+    """float32 samples the target's kinetic energy T: off a proton and off carbon (T ~ 1e-5..1e-2 GeV on 11 GeV,
+    below a float32 E4's resolution) every recoil has a finite angle and momentum, the bound holds, and T (from the
+    momentum, in float64) follows float64's law min(dsigma / bar, 1) at one DM energy."""
+    from scipy import stats
+    path = tmp_path / "c.dat"
+    path.write_text((SMOKE / "idm_brem_nucleon.dat").read_text() + extra)
+    card = parse_card(path)
+    md = idm.from_card(card)
+    tt, lens = idm.build_two_to_two(card, md, idm.densities(card))
+    tt32 = jax.tree.map(lambda a: jnp.asarray(a, jnp.float32), tt)
+    E1, n = 30.0, 20000
+    p1 = np.sqrt(E1 ** 2 - md.m1 ** 2)
+    dm = jnp.asarray(np.tile([E1, 0.0, 0.0, p1], (n, 1)), jnp.float32)
+    chan, rec, _, ok, done, info = idm.scatter(tt32, lens, jax.random.key(9), dm, jnp.ones(n, jnp.int32),
+                                               jnp.full(n, 3.0, jnp.float32), jnp.ones(n, bool))
+    rec, chan = np.asarray(rec, np.float64), np.asarray(chan)
+    assert rec.dtype == np.float64 and np.asarray(done).all() and int(info["scatter_over_bar"]) == 0
+    p = np.linalg.norm(rec[:, 1:], axis=1)
+    assert np.asarray(ok).all() and (p > 0).all() and np.isfinite(rec).all()
+    for k in np.unique(chan):
+        M = tt.m_target[k]
+        T = p[chan == k] ** 2 / (np.sqrt(M * M + p[chan == k] ** 2) + M)
+        lo, hi = tt.window(int(k), E1)
+        bar = float(idm.interp_dev(tt.maxima[k], lens[k], tt.m_in[k], tt.e_max, jnp.asarray(E1)))
+        grid = (hi - lo) * np.linspace(0, 1, 400001) ** 4  # T - T_lo, dense at small |t|
+        e4 = lo + grid
+        dens = np.minimum(np.asarray(tt.dsigma(int(k), np.full_like(e4, E1), e4)) / bar, 1)
+        cdf = np.concatenate([[0], np.cumsum((dens[1:] + dens[:-1]) / 2 * np.diff(grid))])
+        cdf /= cdf[-1]
+        if len(T) > 100:
+            assert stats.kstest(T - (lo - M), lambda v: np.interp(v, grid, cdf)).pvalue > 1e-3, (extra, k)

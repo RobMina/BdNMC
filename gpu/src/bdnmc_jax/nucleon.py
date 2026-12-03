@@ -183,6 +183,20 @@ def coherent_form_factor(q, A):
     return _sel(q == 0, 1.0, 3.0 / xs * j1 * m.exp(-(SUPPRESSION * q / 0.197) ** 2 / 2))
 
 
+def coherent_form_factor_f32(q, A):
+    """coherent_form_factor for float32 (device): 3 j1(x) / x = 3 (sin x / x - cos x) / x^2 cancels for small
+    x = q R (~20 % off at x = 1e-3 in float32), so below x = 0.3 its series 1 - x^2/10 + x^4/280 - x^6/15120
+    + x^8/1330560 (the next term < 1e-10 there). Used by Inelastic_Dark_Matter's float32 sampler, whose proposals
+    gather at small |t|; the other coherent models keep coherent_form_factor."""
+    x = q * radius(A)
+    small = x < 0.3
+    xs = jnp.where(small, 1.0, x)
+    full = 3.0 / xs * (jnp.sin(xs) / xs - jnp.cos(xs)) / xs
+    x2 = x * x
+    series = 1 - x2 / 10 * (1 - x2 / 28 * (1 - x2 / 54 * (1 - x2 / 88)))
+    return jnp.where(small, series, full) * jnp.exp(-(SUPPRESSION * q / 0.197) ** 2 / 2)
+
+
 def dsigma_atom(E, Edm, mdm, mV, alphaprime, kappa, mass):
     """dsigmadEdmAtom: a point nucleus of `mass`."""
     return (alphaprime * alphaEM * kappa ** 2 * pi * (4 * E * mass - 2 * (E - Edm) * mass) ** 2

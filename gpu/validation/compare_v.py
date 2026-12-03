@@ -79,6 +79,18 @@ def run_vnum(text):
     return sum(float(x) for x in VNUM.findall(text))
 
 
+def _half_ulp(x):
+    """Half a unit in the last printed digit of a logged number ("2.00574e+11": 5e5)."""
+    mant, _, exp = x.lower().partition("e")
+    digits = len(mant.split(".")[1]) if "." in mant else 0
+    return 0.5 * 10.0 ** (int(exp or 0) - digits)
+
+
+def run_vnum_resolution(text):
+    """The resolution of run_vnum: stock prints V_num to 6 significant digits (2.5e-6 relative at 2.00574e+11)."""
+    return sum(_half_ulp(x) for x in VNUM.findall(text))
+
+
 def stock_unweighted(logs, vnum=None):
     """se of one unweighted run, or of split parts (each with its own seed and pMax): the trial-weighted mean of the
     parts' se; sigma = se / sqrt(accepted events of all parts). With `vnum` each part's se is scaled to it (se / the
@@ -106,7 +118,8 @@ def stock_weighted(logs, vnum=None):
 def vnum_check(logs, port_vnum, v1c):
     """The port's Vnum against the stock runs' logged Vnum (mean, stdev / sqrt(n)): a pull, or, when every run logs
     the same Vnum (a deterministic production rate), the relative difference."""
-    vs = [run_vnum(p.read_text()) for p in logs]
+    texts = [p.read_text() for p in logs]
+    vs = [run_vnum(t) for t in texts]
     mean = statistics.fmean(vs)
     sig = statistics.stdev(vs) / math.sqrt(len(vs)) if len(vs) > 1 else 0.0
     rel = port_vnum / mean - 1
@@ -115,7 +128,11 @@ def vnum_check(logs, port_vnum, v1c):
         out["pull"] = (port_vnum - mean) / sig
         out["pass"] = bool(abs(out["pull"]) <= v1c["vnum_max_abs_pull"])
     else:
-        out["pass"] = bool(abs(rel) <= v1c["vnum_rtol"])
+        # every run logs the same Vnum: |rel| within vnum_rtol, or within the log's printed digits when those are
+        # coarser (stock's 6 significant digits are 2.5e-6 at 2.00574e+11, coarser than v_config_idm's 1e-6)
+        res = max(run_vnum_resolution(t) for t in texts) / mean
+        out["log_resolution"] = res
+        out["pass"] = bool(abs(rel) <= max(v1c["vnum_rtol"], res))
     return out
 
 

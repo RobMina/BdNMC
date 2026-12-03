@@ -44,7 +44,7 @@ from .constants import (G_ELEC, MASS_ELECTRON as Me, MASS_ETA, MASS_MUON as Mmu,
                         MASS_PION_NEUTRAL, MASS_PROTON as MP, alphaEM, bretato2gamma, brpi0to2gamma, convGeV2cm2,
                         hbar, pi, speed_of_light)
 from .kinematics import lorentz, lorentz_to, phi as phi_of, rotate_y, rotate_z, theta as theta_of
-from .nucleon import F1N, F1P, F2N, F2P, coherent_form_factor, golden, mnbrak
+from .nucleon import F1N, F1P, F2N, F2P, coherent_form_factor, coherent_form_factor_f32, golden, mnbrak
 
 WIDTH_PION_NEUTRAL = 7.4692633e-9  # constants.h (GeV)
 WIDTH_ETA = 1.31e-6
@@ -409,10 +409,14 @@ def theta_from_e4(E1, E4, m1, m2, m3, m4):
 
 def dsigma_e(E1, E4, m_in, m_out, mA, alpha_d, eps):
     """dsigma_dm_e_to_dm_e: chi (m_in) e -> chi (m_out) e, dsigma / dE4 (E4 the electron's total energy)."""
+    return dsigma_e_t(E1, t_lab(E4, Me, Me), m_in, m_out, mA, alpha_d, eps)
+
+
+def dsigma_e_t(E1, t, m_in, m_out, mA, alpha_d, eps):
+    """dsigma_e at momentum transfer t (float32: t = -2 m_e T from the electron's kinetic energy T)."""
     mR = Me
     xp = _xp(E1)
     s = s_lab(E1, m_in, mR)
-    t = t_lab(E4, mR, mR)
     amp = (1 / (mA ** 2 - t) ** 2 * 32 * pi * pi * alpha_d * alphaEM * eps ** 2
            * (2 * ((m_in * m_out + mR ** 2) ** 2 - (m_in ** 2 + m_out ** 2 + 2 * mR ** 2) * s + s ** 2)
               - ((m_in - m_out) ** 2 - 2 * s) * t + t ** 2))
@@ -438,9 +442,13 @@ def _amp_n(s, t, m_in, m_out, mR, F1, F2, mA, alpha_d, eps):
 
 def dsigma_n(E1, E4, m_in, m_out, mR, neutron, mA, alpha_d, eps):
     """dsigma_dm_N_to_dm_N: off a proton (neutron False) or a neutron, E4 the nucleon's total energy."""
+    return dsigma_n_t(E1, t_lab(E4, mR, mR), m_in, m_out, mR, neutron, mA, alpha_d, eps)
+
+
+def dsigma_n_t(E1, t, m_in, m_out, mR, neutron, mA, alpha_d, eps):
+    """dsigma_n at momentum transfer t (float32: t = -2 mR T)."""
     xp = _xp(E1)
     s = s_lab(E1, m_in, mR)
-    t = t_lab(E4, mR, mR)
     if isinstance(neutron, (bool, np.bool_)):
         F1, F2 = (F1N(-t), F2N(-t)) if neutron else (F1P(-t), F2P(-t))
     else:  # per row (device): both, selected
@@ -461,6 +469,30 @@ def dsigma_coherent(E1, E4, m_in, m_out, A, Z, mass, mA, alpha_d, eps):
     E4p = MP + E1 - E3
     q = _sqrt0(-t_full, xp)
     return Z ** 2 * coherent_form_factor(q, A) ** 2 * dsigma_n(E1, E4p, m_in, m_out, MP, False, mA, alpha_d, eps)
+
+
+def dsigma_coherent_T(E1, T, m_in, m_out, A, Z, mass, mA, alpha_d, eps):
+    """dsigma_coherent in the atom's kinetic energy T (device, float32): t_atom = -2 mass T, and the proton's
+    t = -2 m_p T (its energy m_p + T)."""
+    q = jnp.sqrt(jnp.maximum(2 * mass * T, 0.0))
+    return Z ** 2 * coherent_form_factor_f32(q, A) ** 2 * dsigma_n_t(E1, -2 * MP * T, m_in, m_out, MP, False, mA,
+                                                                 alpha_d, eps)
+
+
+def theta_from_t4(E1, T, m1, M, m3, T_hi):
+    """theta_from_e4's float32 form in the target's kinetic energy T (target and recoil mass M; no E4 - M anywhere):
+    N = m3^2 - m1^2 + 2 T (E1 + M), |p4|^2 = T (T + 2 M), and sin^2 = s (T_hi - T) (T - T') / (p1^2 p4^2), T_hi the
+    kinematic top (the recoil along the DM) and T' = (m3^2 - m1^2)^2 / (4 s T_hi) the quadratic's other root."""
+    p1s = jnp.maximum((E1 - m1) * (E1 + m1), 0.0)
+    p4s = jnp.maximum(T * (T + 2 * M), 0.0)
+    bot = 2 * jnp.sqrt(p1s) * jnp.sqrt(p4s)
+    safe = jnp.where(bot == 0, 1.0, bot)
+    D = m3 * m3 - m1 * m1
+    c = (D + 2 * T * (E1 + M)) / safe
+    s = s_lab(E1, m1, M)
+    Tp = D * D / (4 * s * jnp.where(T_hi > 0, T_hi, 1.0))
+    s2 = s * (T_hi - T) * (T - Tp) / jnp.where(bot == 0, 1.0, p1s * p4s)
+    return jnp.where(bot == 0, 0.0, jnp.arctan2(jnp.sqrt(jnp.maximum(s2, 0.0)), c))
 
 
 @dataclass(frozen=True)
@@ -517,6 +549,33 @@ class TwoToTwo:
             return dsigma_n(E1, E4, m_in, m_out, mt, neutron, *a)
         return dsigma_coherent(E1, E4, m_in, m_out, sel([k[1] for k in self.kinds]), sel([k[2] for k in self.kinds]),
                                mt, *a)
+
+    def window_T(self, k, E):
+        """window in the target's kinetic energy T (device, float32): T = -t / (2 m4) at the t ends, the energy cuts
+        on T (kinetic_energy_cut) or on m4 + T; also the kinematic top (theta_from_t4's T_hi). (lo, hi, T_hi)."""
+        m4 = self.m_target[k]
+        t0, t1, e3 = _t_ends(E, self.m_in[k], m4, self.m_out[k], m4, jnp)
+        top = jnp.where(e3 < self.m_out[k], -1.0, -t1 / (2 * m4))  # closed: below any lo, as e4_window's 0
+        lo = -t0 / (2 * m4)
+        add = 0.0 if self.kinetic_cut else -m4
+        return jnp.maximum(self.e_lo + add, lo), jnp.minimum(self.e_hi + add, top), top
+
+    def dsigma_rows_T(self, chan, E1, T):
+        """dsigma_rows in the target's kinetic energy T (device, float32): t = -2 m4 T."""
+        fams = {k[0] if k[0] in ("e", "coh") else "n" for k in self.kinds}
+        a = (self.mA, self.alpha_d, self.eps)
+        sel = lambda vals: jnp.asarray(vals, E1.dtype)[chan]  # noqa: E731
+        m_in, m_out, mt = sel(self.m_in), sel(self.m_out), sel(self.m_target)
+        if len(fams) != 1:
+            raise NotImplementedError("channels of several dsigma families")
+        fam = fams.pop()
+        if fam == "e":
+            return dsigma_e_t(E1, -2 * mt * T, m_in, m_out, *a)
+        if fam == "n":
+            neutron = jnp.asarray([k[0] == "n" for k in self.kinds])[chan]
+            return dsigma_n_t(E1, -2 * mt * T, m_in, m_out, mt, neutron, *a)
+        return dsigma_coherent_T(E1, T, m_in, m_out, sel([k[1] for k in self.kinds]), sel([k[2] for k in self.kinds]),
+                                 mt, *a)
 
     def dsigma(self, k, E1, E4):
         kind = self.kinds[k]
@@ -716,6 +775,7 @@ def scatter(tt, lens, key, dm, state, L, live, max_rounds=10_000):
     SCATTER_MARGIN. The grid is uniform in log(c - t): off a nucleon the window spans |t| up to ~100 GeV^2 while the
     weight peaks at |t| ~ 0.1-1 GeV^2 (form factors), which a grid uniform in E4 steps over. A proposal above H is
     counted (over_bar) and fails the block; info also has the largest weight / H of the proposals (max_ratio).
+    float32 samples the target's kinetic energy T in place of E4 (window_T, dsigma_rows_T, theta_from_t4).
     Returns (channel, recoil (target), recoil2 (DM), ok, done, info)."""
     E = dm[:, 0]
     K = len(tt.in_state)
@@ -727,26 +787,36 @@ def scatter(tt, lens, key, dm, state, L, live, max_rounds=10_000):
     chan = jnp.minimum(jnp.sum(cum <= u[None, :], axis=0), K - 1)
     sel = lambda vals: jnp.asarray(vals, E.dtype)[chan]  # noqa: E731
     m_in, m2, m3 = sel(tt.m_in), sel(tt.m_target), sel(tt.m_out)
+    # float32: the target's kinetic energy T is the variable (x below), as nucleon.recoil: a float32 E4 = m4 + T keeps
+    # only ~1e-6 GeV of T off a nucleus (T ~ 1e-5..1e-2 GeV on ~11 GeV), and t = 2 m4^2 - 2 m4 E4 cancels; float64
+    # keeps stock's E4 forms
+    in_t = E.dtype == jnp.float32
     lo = jnp.zeros_like(E)
     hi = jnp.zeros_like(E)
+    top = jnp.zeros_like(E)
     for k in range(K):
-        a, b = tt.window(k, E, jnp)
+        a, b, tp = tt.window_T(k, E) if in_t else tt.window(k, E, jnp) + (None,)
         lo, hi = jnp.where(chan == k, a, lo), jnp.where(chan == k, b, hi)
+        top = jnp.where(chan == k, tp, top) if in_t else top
     open_ = hi > lo
     dmax = jnp.zeros_like(E)
     for k in range(K):
         dmax = jnp.where(chan == k, interp_dev(tt.maxima[k], lens[k], tt.m_in[k], tt.e_max, E), dmax)
     need = live & open_
-    lo_s, hi_s = jnp.where(need, lo, m2), jnp.where(need, hi, m2 + 1.0)  # a dropped row: any finite window
+    rest = 0.0 if in_t else m2  # a target at rest
+    lo_s, hi_s = jnp.where(need, lo, rest), jnp.where(need, hi, rest + 1.0)  # a dropped row: any finite window
 
     def t_of(x):
-        return t_lab(x, m2, m2)
+        return -2 * m2 * x if in_t else t_lab(x, m2, m2)
+
+    def x_of(w):  # the target's E4 (T in float32) at c - t = w
+        return (w - c) / (2 * m2) if in_t else (2 * m2 * m2 - (c - w)) / (2 * m2)
 
     mA2 = tt.mA * tt.mA
     c = jnp.maximum(mA2, 2.0 * t_of(lo_s))  # t is largest at E4 = lo
 
     def dsig(x):
-        return tt.dsigma_rows(chan, E, x)
+        return tt.dsigma_rows_T(chan, E, x) if in_t else tt.dsigma_rows(chan, E, x)
 
     def weight(x):
         ds = dsig(x)
@@ -757,7 +827,7 @@ def scatter(tt, lens, key, dm, state, L, live, max_rounds=10_000):
     # so its largest grid value with a margin bounds it; a table reading 0: (c - t)^2, largest at E4 = hi
     w_lo, w_hi = c - t_of(lo_s), c - t_of(hi_s)  # c - t at the window's ends, 0 < w_lo <= w_hi
     ws = [w_lo * (w_hi / w_lo) ** (j / (SCATTER_GRID - 1)) for j in range(SCATTER_GRID)]
-    xs = [jnp.clip((2 * m2 * m2 - (c - w)) / (2 * m2), lo_s, hi_s) for w in ws]
+    xs = [jnp.clip(x_of(w), lo_s, hi_s) for w in ws]
     smooth = jnp.max(jnp.stack([dsig(x) * (c - t_of(x)) ** 2 for x in xs]), axis=0)
     H = SCATTER_MARGIN * jnp.where(dmax > 0, smooth / jnp.where(dmax > 0, dmax, 1.0), (c - t_of(hi_s)) ** 2)
     need = need & (H > 0)
@@ -772,7 +842,7 @@ def scatter(tt, lens, key, dm, state, L, live, max_rounds=10_000):
         kr = jax.random.fold_in(k2, r)
         ua, ub = jax.random.uniform(kr, (2,) + E.shape, dtype=E.dtype)
         y = y_hi + (y_lo - y_hi) * ua
-        xe = jnp.clip((2 * m2 * m2 - (c - 1.0 / y)) / (2 * m2), lo_s, hi_s)
+        xe = jnp.clip(x_of(1.0 / y), lo_s, hi_s)
         g = weight(xe)
         acc = todo & (g > ub * H)
         over = over + jnp.sum(todo & (g > H)).astype(rng.INT)
@@ -782,11 +852,17 @@ def scatter(tt, lens, key, dm, state, L, live, max_rounds=10_000):
     x, todo, over, ratio, _ = jax.lax.while_loop(
         cond, body, (jnp.zeros_like(E), need, jnp.asarray(0, rng.INT), jnp.asarray(0.0, E.dtype),
                      jnp.asarray(0, rng.INT)))
-    x = jnp.where(need & ~todo, x, m2)  # a refused or unfinished row: a target at rest (finite; never accepted)
-    th = theta_from_e4(E, x, m_in, m2, m3, m2)
+    x = jnp.where(need & ~todo, x, rest)  # a refused or unfinished row: a target at rest (finite; never accepted)
     ph = 2 * pi * jax.random.uniform(k3, E.shape, dtype=E.dtype)
-    p4 = jnp.sqrt(jnp.maximum((x - m2) * (x + m2), 0.0))  # x = m2 (a refused row): 0, also with FMA
-    rec = jnp.stack([x, p4 * jnp.sin(th) * jnp.cos(ph), p4 * jnp.sin(th) * jnp.sin(ph), jnp.cos(th) * p4], axis=-1)
+    if in_t:
+        th = theta_from_t4(E, x, m_in, m2, m3, top)
+        p4 = jnp.sqrt(jnp.maximum(x * (x + 2 * m2), 0.0))
+        e4 = m2 + x  # stored as the energy (output and compare_v rebuild it from the momentum)
+    else:
+        th = theta_from_e4(E, x, m_in, m2, m3, m2)
+        p4 = jnp.sqrt(jnp.maximum((x - m2) * (x + m2), 0.0))  # x = m2 (a refused row): 0, also with FMA
+        e4 = x
+    rec = jnp.stack([e4, p4 * jnp.sin(th) * jnp.cos(ph), p4 * jnp.sin(th) * jnp.sin(ph), jnp.cos(th) * p4], axis=-1)
     rec = rotate_z(rotate_y(rec, theta_of(dm)), phi_of(dm))
     p3 = dm[:, 1:] - rec[:, 1:]
     rec2 = jnp.concatenate([jnp.sqrt(m3 * m3 + jnp.sum(p3 * p3, -1))[:, None], p3], axis=-1)

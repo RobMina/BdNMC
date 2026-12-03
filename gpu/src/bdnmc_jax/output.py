@@ -94,12 +94,18 @@ def recoil_energy(p3, mass):
 
 
 def target_masses(res, rows=None):
-    """Each candidate row's target mass (nucleon signals only: None for NCE_electron)."""
+    """Each candidate row's target mass (nucleon signals only: None for NCE_electron). Inelastic_Dark_Matter: the
+    target is the scatter channel, two directions per target (_idm_targets)."""
     c = res["candidates"]
     if "target" not in c:
         return None
-    table = np.array([t[1] for t in _targets(res)])
     idx = np.asarray(c["target"]) if rows is None else np.asarray(c["target"])[rows]
+    if "dm_state" in c:
+        targets = _idm_targets(cardmod.parse_card(res["card"]))
+        if targets is None or targets[0][0] == "Electron":
+            return None
+        return np.array([t[1] for t in targets])[idx // 2]
+    table = np.array([t[1] for t in _targets(res)])
     return table[idx]
 HDF5_KEYS = ("block", "trial", "slot", "prob", "L", "dm", "electron", "recoil_dm", "vertex", "mediator", "parent",
              "crossing", "origin", "med_mass", "channel", "timing", "target", "delta", "nucleon",
