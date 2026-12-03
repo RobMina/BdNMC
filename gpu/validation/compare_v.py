@@ -66,7 +66,8 @@ def drop_aborted(logs):
         text = p.read_text()
         if SE.search(text):
             done.append(p)
-        elif STOCK_ABORT in text:
+        elif any(STOCK_ABORT in q.read_text(errors="replace") for q in (p, p.with_name("time.txt")) if q.exists()):
+            # stock's stderr is in the run's time.txt (stock_array_uva.sh)
             aborted.append(p)
         else:
             raise ValueError(f"{p}: unfinished stock run")
