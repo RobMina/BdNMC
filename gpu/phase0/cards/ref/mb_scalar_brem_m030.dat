@@ -36,5 +36,5 @@ neutron_number 0
 electron_number 1
 mass 0.945778
 samplesize 500000
-max_trials 10000000
+max_trials 410000000
 output_mode comprehensive

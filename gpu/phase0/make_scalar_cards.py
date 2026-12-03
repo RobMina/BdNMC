@@ -50,13 +50,21 @@ POINTS = {
     "he_scalar_brem_cut_cuboid_m030": ("he_brem_cuboid_m005", model(0.3), CHAN + BREM,
                                        {"min_scatter_energy": 20, "max_scatter_energy": 50, "max_scatter_angle": 0.001}),
 }
-# per point: unweighted (samplesize, max_trials, parts) and weighted (total trials, replicas); set from the port's
-# rates (validation/channel_rates.py on these cards) before --freeze
-SIZED = False
-HE_W, MB_W = (80_000_000, 8), (480_000_000, 8)
-SIZES = {p: {"unweighted": (500_000, 10_000_000, 4), "weighted": MB_W if p.startswith("mb_") else HE_W}
-         for p in POINTS}
-PORT_TRIALS = {p: 800_000_000 if p.startswith("mb_") else 80_000_000 for p in POINTS}
+# per point: unweighted (samplesize, max_trials, parts) and weighted (total trials, replicas). Sized from the port's
+# rates (validation/channel_rates.py on these cards, 2026-12-02, float64, accepted per trial: window 0.122, heavy
+# 0.0641, cut 0.0417, m015 0.0345, m030 0.0332, mb 0.00367) and stock's ~0.6-0.8 us per trial on a UVA core
+# (stock_rate_uva.sh): 5e5 events per point, max_trials about 3x the need; all parts run in minutes
+SIZED = True
+HE_W, MB_W = (400_000_000, 8), (800_000_000, 8)
+SIZES = {
+    "he_scalar_brem_cuboid_m030": {"unweighted": (500_000, 45_000_000, 4), "weighted": HE_W},
+    "he_scalar_brem_cuboid_m015": {"unweighted": (500_000, 45_000_000, 4), "weighted": HE_W},
+    "he_scalar_brem_heavy_cuboid_m100": {"unweighted": (500_000, 24_000_000, 4), "weighted": HE_W},
+    "mb_scalar_brem_m030": {"unweighted": (500_000, 410_000_000, 8), "weighted": MB_W},
+    "he_scalar_brem_window_cuboid_m030": {"unweighted": (500_000, 12_000_000, 4), "weighted": HE_W},
+    "he_scalar_brem_cut_cuboid_m030": {"unweighted": (500_000, 36_000_000, 4), "weighted": HE_W},
+}
+PORT_TRIALS = {p: 800_000_000 if p.startswith("mb_") else 400_000_000 for p in POINTS}
 SEED0 = 2026122500  # above the Pseudoscalar_Mediator cards (last 2026122490)
 V_CONFIG = HERE.parent / "validation" / "v_config_scalar.json"
 MANIFEST = CARDS / "MANIFEST_scalar.json"

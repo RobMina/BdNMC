@@ -4,7 +4,7 @@ dark_scalar_mass 0.3
 epsilon_l 0.0001
 epsilon_q 0.0001
 POT 2e20
-seed 2026122550
+seed 2026122554
 burn_max 1000
 burn_timeout 20000
 beam_energy 8.9
@@ -36,6 +36,6 @@ neutron_number 0
 electron_number 1
 mass 0.945778
 samplesize 1000000000
-max_trials 60000000
+max_trials 100000000
 output_mode summary
 weighted true

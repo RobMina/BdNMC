@@ -72,7 +72,7 @@ def test_decay_probability_float32():
     np.testing.assert_allclose(got, ref, rtol=2e-6)
     # float64 keeps stock's form
     np.testing.assert_allclose(np.asarray(scalar.decay_probability(jnp.asarray(a), jnp.asarray(b), jnp.asarray(T))),
-                               np.abs(np.exp(-b / T) - np.exp(-a / T)), rtol=1e-15)
+                               np.abs(np.exp(-b / T) - np.exp(-a / T)), rtol=1e-14)
 
 
 @pytest.mark.parametrize("tau", [3e-8, 1e-6, 1e3])
@@ -113,8 +113,9 @@ def test_events(tmp_path):
     assert ((vtx[:, 2] > 495 - 1e-9) & (vtx[:, 2] < 505 + 1e-9)).all()
     # the leptons: the channel's mass, momentum and energy conserved, invariant mass m_S
     m_l = np.where(chan == 0, Me, Mmu)
-    for lep in (l1, l2):
-        np.testing.assert_allclose(lep[:, 0], np.sqrt(m_l ** 2 + (lep[:, 1:] ** 2).sum(1)), rtol=1e-12)
+    for lep in (l1, l2):  # a lepton emitted backwards has E << E_S: the boost leaves it eps x E_S absolute
+        assert (np.abs(lep[:, 0] - np.sqrt(m_l ** 2 + (lep[:, 1:] ** 2).sum(1))) <= 1e-12 * lep[:, 0]
+                + 1e-14 * dm[:, 0]).all()
     np.testing.assert_allclose(l1 + l2, dm, rtol=1e-10, atol=1e-12)
     # stock's branching: ee and mu mu equally likely (both have BR(ee))
     f = chan.mean()

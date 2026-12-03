@@ -64,9 +64,11 @@ def test_batch_and_cap_do_not_change_results():
     b = pipeline.candidates(card, n, seed=11, batch=3, cap=8192)["candidates"]
     assert len(a["prob"]) > 64
     # origin: particle_list and offsets only; med_mass: off-shell only; channel: cards with several channels only;
-    # timing: cards with a timing_cut only; target: NCE_nucleon only
+    # timing: cards with a timing_cut only; target: NCE_nucleon only; delta, nucleon, species: Pion_Inelastic only;
+    # lepton2, decay_channel, lepton_crossing: Dark_Scalar only
     assert a.keys() == b.keys() == set(pipeline.CANDIDATE_KEYS) - {"origin", "med_mass", "channel", "timing", "target",
-                                                                  "delta", "nucleon", "species"}
+                                                                  "delta", "nucleon", "species", "lepton2",
+                                                                  "decay_channel", "lepton_crossing"}
     for k in a:
         np.testing.assert_array_equal(a[k], b[k], err_msg=k)
 
