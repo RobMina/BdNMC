@@ -1402,7 +1402,7 @@ request, environment C1 in [test-environments.md](test-environments.md)):
 - **Split references:** the part cards differ from their reference card only in seed, samplesize and max_trials;
   their seeds are unique; the merge and the combination of the parts' logs.
 
-265 tests in all: in CI (`f6c2487`, CPU), 234 pass and 31 skip (those read stock run logs under `phase0/out` or need
+266 tests in all: in CI (`690a344`, CPU), 235 pass and 31 skip (those read stock run logs under `phase0/out` or need
 the V0 harness, which that job does not have), and the V0 job runs its 23 against the Linux stock dump.
 
 ## Not validated yet
