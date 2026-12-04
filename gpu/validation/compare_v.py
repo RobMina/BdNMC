@@ -201,7 +201,11 @@ def channel_fraction(stock_names, port_channel, w, stock_label="Decay_Muon", por
     mu = np.asarray(port_channel) == port_label
     fp = float(w[mu].sum() / w.sum())
     var_p = float(np.sum(w * w * (mu - fp) ** 2) / w.sum() ** 2)
-    sig = math.sqrt(fs * (1 - fs) / max(n, 1) + var_p)
+    # stock's binomial variance at its own share is 0 when none (or all) of its rows are in the category, which turns a
+    # port share far below 1/n (Axion_Dark_Photon's A' share at a decaying A', ~1e-11) into a large pull although stock's
+    # count is what that share predicts; there it takes the port's share (the share under H0)
+    f0 = fs if 0 < fs < 1 else fp
+    sig = math.sqrt(f0 * (1 - f0) / max(n, 1) + var_p)
     return {"stock": fs, "port": fp, "pull": (fp - fs) / sig if sig > 0 else (0.0 if fp == fs else math.inf)}
 
 
