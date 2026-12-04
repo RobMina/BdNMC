@@ -143,13 +143,14 @@ def dsigma_dp_to_a_t(E1, t, mA, g):
     return 0.0 if s < mR * mR else val
 
 
-def stock_hang_gap(ma, mA, e_min, e_max, kinetic=False, n=2001):
+def stock_hang_gap(ma, mA, e_min, e_max, kinetic=True, n=2001):
     """The axion energies at which stock's a e -> A' e can hang, as (E1 lo, E1 hi), or None.
     Stock tabulates sigma(E1) from E1 = m_a on a grid and interpolates it linearly, but dsigma_a_to_DP uses a
     massless axion's s: between the massive threshold ((m_A + m_e)^2 - m_e^2 - m_a^2) / 2 m_e and the massless one
     (no m_a^2 term) the recoil window is open while dsigma is 0 everywhere in it. In the grid cell holding the massless
     threshold the interpolated sigma is > 0, so a scatter is accepted and scatterevent's accept loop never ends. It
-    cannot happen where the window, cut by min/max_scatter_energy (+ m_e with kinetic_energy_cut), is closed.
+    cannot happen where the window, cut by min/max_scatter_energy (+ m_e: stock's cut acts on the kinetic energy,
+    STOCK_KINETIC_CUT), is closed.
     The port draws nothing there (dsigma 0: the bound is 0 and the row is not accepted). None when m_a is 0 or the
     cut window is closed at every energy of the gap (scanned on n points)."""
     if ma <= 0:
@@ -367,6 +368,13 @@ jax.tree_util.register_dataclass(
     meta_fields=["kind", "lens", "name", "ma", "mA", "g", "tauA", "lifetime", "br_total", "e_min", "bar_eea"])
 
 
+# Axion_Dark_Photon's Prepare_Signal_Channel never calls set_kinetic_energy_cut, so its Two_to_Two_Scatter reads an
+# uninitialised bool; in the stock build of the references it acts as true in every run (the electron's total energy
+# never below min_scatter_energy + m_e, at all 11 points): the energy cuts act on the electron's kinetic energy
+# whatever kinetic_energy_cut says. Kept.
+STOCK_KINETIC_CUT = True
+
+
 def build_two_to_two(card, md, ENtot):
     """Prepare_Signal_Channel for Electron_Scatter: a e -> A' e, then A' e -> a e (stock's channel order), each with
     Prepare_Cross_Section's tables (idm._table)."""
@@ -377,7 +385,7 @@ def build_two_to_two(card, md, ENtot):
                 m_target=tuple(c[2] for c in chans), m_out=tuple(c[3] for c in chans),
                 density=tuple(c[4] for c in chans), kinds=tuple(c[5] for c in chans), e_max=e_max,
                 e_lo=card.min_scatter_energy, e_hi=card.max_scatter_energy,
-                kinetic_cut=card.keymap.get("kinetic_energy_cut") == "true", min_angle=card.min_scatter_angle,
+                kinetic_cut=STOCK_KINETIC_CUT, min_angle=card.min_scatter_angle,
                 max_angle=card.max_scatter_angle, mA=0.0, alpha_d=0.0, eps=0.0, ax=(md.mA, md.g))
     tt = idm.TwoToTwo(sigma=None, maxima=None, **base)
     tabs = [idm._table(tt, k, res) for k in range(len(chans))]

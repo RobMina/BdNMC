@@ -118,7 +118,7 @@ def check_no_stock_hang(point, lines):
         return
     gap = stock_hang_gap(float(kv["axion_mass"]), float(kv["dark_photon_mass"]),
                          float(kv.get("min_scatter_energy", 0)), float(kv.get("max_scatter_energy", 1e30)),
-                         kv.get("kinetic_energy_cut", "false") == "true")
+                         True)  # stock's cut acts on the kinetic energy (axion.STOCK_KINETIC_CUT)
     if gap is not None:
         raise SystemExit(f"{point}: stock can hang for axion energies {gap[0]:.4g}-{gap[1]:.4g} GeV")
 

@@ -150,7 +150,8 @@ def test_chain_candidates(runs):
     np.testing.assert_allclose(c["dm_origin"][k], c["adp_dp_end"][k])
     assert (c["dm_state"][k] == 1).all() and (c["dm_state"][slot == 1] == 2).all()
     acc = c["ang_ok"]
-    assert (c["electron"][acc][:, 0] >= 0.035 - 1e-12).all()
+    # stock's cut acts on the electron's kinetic energy (axion.STOCK_KINETIC_CUT): E_e >= min_scatter_energy + m_e
+    assert (c["electron"][acc][:, 0] >= 0.035 + Me - 1e-12).all()
     np.testing.assert_allclose(c["electron"][acc][:, 1:] + c["recoil_dm"][acc][:, 1:], c["dm"][acc][:, 1:],
                                atol=1e-9)
     # a scattered axion's A' decays to gamma a (channel 0) after its lifetime from the interaction point

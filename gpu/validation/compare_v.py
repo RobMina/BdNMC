@@ -332,7 +332,8 @@ def main():
         if stem in cfg.get("unweighted_dirs", {}):
             u_logs = [ROOT / cfg["unweighted_dirs"][stem] / "log.txt"]
         else:
-            u_logs = run_logs(stem, runs["unweighted"], runs.get("unweighted_parts", {}).get(base, 1))
+            parts = runs.get("unweighted_parts", {})  # by point, or by its base without the _m<mass> suffix
+            u_logs = run_logs(stem, runs["unweighted"], parts.get(stem, parts.get(base, 1)))
         su, su_sig = stock_unweighted(u_logs, vnorm)
         pull = (p1["se_weighted"] - sw) / math.hypot(p1["sigma_weighted"], sw_sig)
         pulls.append(pull)
