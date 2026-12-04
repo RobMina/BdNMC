@@ -777,6 +777,14 @@ nucleus's kinetic energy window is [1e-5, 0.01] GeV (coherent recoils are small)
 - **V2:** float64 8 of 98 p-values below 0.05 (4.9 expected), none below 0.01; float32 4 and none; float32 against
   float64 11 and 2.
 - **Secondary:** within its tolerance at every point (stock unweighted within 0.35 % of the port's weighted `se`).
+- **The form factor in float32** (changed after validation, 2026-12-03): 3 j1(x) / x cancels at small x = q R in
+  float32, and with T_lo = 0 (stock's default `min_scatter_energy`) it gives F up to 3 at the window's low end (for
+  under 1e-4 of a uniform-T draw). float32's T path now uses its series below x = 0.3
+  (`nucleon.coherent_form_factor_f32`, as Inelastic_Dark_Matter's float32 sampler), within 4e-6 of float64
+  everywhere and never above 1. On the V sets' windows (T >= 1e-5 GeV) the old form was within 2.5e-4 of float64
+  (hydrogen; 6e-6 carbon, 1e-6 argon) and the T law's integral moves by at most 6e-8
+  (`validation/diagnose_coherent_ff_f32.py`), so the coherent and baryonic float32 V sets were not rerun. float64
+  is unchanged.
 - **V0:** `CoherentFormFactor` for A = 1, 12, 16, 40, `dsigmadEdmP_coherent` for carbon and hydrogen, and 104 table
   points built with stock's functions and the card's material masses (CI, 17 tests).
 
@@ -1350,7 +1358,8 @@ request, environment C1 in [test-environments.md](test-environments.md)):
   integral against dense sampling; events conserve energy and momentum, carry nucleon masses, stay in the kinetic
   window and split proton/neutron by the cross-section share; empty windows drop the DM; text output names the
   nucleon; coherent mode: the form factor (1 at q = 0, falling) and the Z^2 enhancement, the card's masses and A, Z
-  per material, events and the material split, output names; float32's T forms equal stock's E_f forms in float64,
+  per material, events and the material split, output names; float32's form factor (the series) within 2e-5 of
+  float64's down to T = 0 and never above 1; float32's T forms equal stock's E_f forms in float64,
   and float32 coherent runs (carbon, argon) keep the recoil (finite, in the window, T spectrum as float64's);
   baryonic: host and device cross sections and their T forms agree, g_u - g_d = -kappa sqrt(4 pi alpha), the
   proton's F1 at q^2 = 0 is 2 g_u + g_d, the coherent cross section does not depend on kappa, and incoherent and

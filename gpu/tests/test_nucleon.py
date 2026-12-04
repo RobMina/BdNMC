@@ -187,6 +187,33 @@ def test_t_forms_equal_the_stock_forms():
                                    np.asarray(nucleon.ef_to_n_theta(E, E - T, M, mN)), rtol=1e-6)
 
 
+def test_coherent_form_factor_float32():
+    # float32's T path uses the series below x = 0.3: within float32 rounding of float64's j1 form and never above 1,
+    # down to T -> 0 (stock's default min_scatter_energy 0), where the j1 form cancels (F up to ~3 in float32)
+    for A, mN in ((1.0, 0.945778), (12.0, 11.2593), (40.0, 37.2155)):
+        T = np.concatenate([[0.0], np.geomspace(1e-14, 1e-2, 2001)])
+        q64 = np.sqrt(2 * mN * T)
+        # the reference is the series in float64 (exact to 1e-10 below x = 0.3): stock's j1 form also cancels in
+        # float64, below x ~ 1e-4 (T ~ 1e-14 GeV), where it is 1.0002
+        ref = np.asarray(nucleon.coherent_form_factor_f32(jnp.asarray(q64), A))
+        x = q64 * float(nucleon.radius(A))
+        ok = x > 1e-3
+        np.testing.assert_allclose(np.asarray(nucleon.coherent_form_factor(jnp.asarray(q64), A))[ok], ref[ok],
+                                   rtol=1e-9, atol=1e-12)
+        q32 = jnp.sqrt(jnp.float32(2 * mN) * jnp.asarray(T, dtype=jnp.float32))
+        got = nucleon.coherent_form_factor_f32(q32, jnp.float32(A))
+        assert got.dtype == jnp.float32
+        got = np.asarray(got, dtype=np.float64)
+        assert (got <= 1).all() and np.abs(got - ref).max() < 2e-5
+        j1 = np.asarray(nucleon.coherent_form_factor(q32, jnp.float32(A)), dtype=np.float64)
+        assert np.abs(j1 - ref).max() > 0.1  # what the series replaces
+    E, T = jnp.asarray([2.0, 9.0], dtype=jnp.float32), jnp.asarray([0.0, 1e-12], dtype=jnp.float32)
+    d = np.asarray(nucleon.dsigma_coherent_T(E, T, M, MV, ALD, KAP, 12.0, 6.0), dtype=np.float64)
+    ref = np.asarray(nucleon.dsigma_coherent_T(jnp.asarray([2.0, 9.0]), jnp.asarray([0.0, 1e-12]), M, MV, ALD, KAP,
+                                               12.0, 6.0))
+    np.testing.assert_allclose(d, ref, rtol=1e-5)
+
+
 def test_recoil_energy_from_momentum():
     m, T = 37.2155, np.array([1e-5, 1e-3, 0.01])
     p = np.sqrt(T * (T + 2 * m))

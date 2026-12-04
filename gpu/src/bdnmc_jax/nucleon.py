@@ -186,8 +186,10 @@ def coherent_form_factor(q, A):
 def coherent_form_factor_f32(q, A):
     """coherent_form_factor for float32 (device): 3 j1(x) / x = 3 (sin x / x - cos x) / x^2 cancels for small
     x = q R (~20 % off at x = 1e-3 in float32), so below x = 0.3 its series 1 - x^2/10 + x^4/280 - x^6/15120
-    + x^8/1330560 (the next term < 1e-10 there). Used by Inelastic_Dark_Matter's float32 sampler, whose proposals
-    gather at small |t|; the other coherent models keep coherent_form_factor."""
+    + x^8/1330560 (the next term < 1e-10 there). Used by the float32 recoil samplers in T (dsigma_coherent_T, and
+    Inelastic_Dark_Matter's, whose proposals gather at small |t|): with T_lo = 0 (stock's default
+    min_scatter_energy) the j1 form gives F up to 3 at the window's low end
+    (validation/diagnose_coherent_ff_f32.py). float64 keeps coherent_form_factor."""
     x = q * radius(A)
     small = x < 0.3
     xs = jnp.where(small, 1.0, x)
@@ -563,7 +565,7 @@ def dsigma_coherent_T(E, T, mdm, mV, alphaprime, kappa, A, Z, baryonic=False):
     q2 = 2 * mass * T
     pref, charge = (alphaprime ** 2 * pi, A) if baryonic else (alphaprime * alphaEM * kappa ** 2 * pi, Z)
     atom = pref * (4 * E * mass - 2 * T * mass) ** 2 / (2 * mass * (mV ** 2 + q2) ** 2 * _p2(E, mdm))
-    return charge ** 2 * coherent_form_factor(jnp.sqrt(q2), A) ** 2 * atom
+    return charge ** 2 * coherent_form_factor_f32(jnp.sqrt(q2), A) ** 2 * atom  # float32's path: the series form
 
 
 def dsigma_target_T(ns, idx, E, T):
