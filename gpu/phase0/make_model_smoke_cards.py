@@ -45,6 +45,37 @@ SMOKE = {
 }
 
 
+def _adp(ma=0.01, mA=0.05, g=1e-4):
+    return ["model Axion_Dark_Photon", f"axion_mass {ma}", f"dark_photon_mass {mA}", "epsilon 1e-3", f"gagpg {g}",
+            "gagg 0", "gagpgp 0", "gaee 0"]
+
+
+# Axion_Dark_Photon, every production channel and signal (2026-12-03): the A' decays to gamma a; gagpg 1.5e-5 puts
+# its decay length at a few hundred metres for the decay signals. brem_dp, brem_axion and Reactor_Production take
+# the card's production_distribution with the particle's mass (bmpt here) and Vnum = POT x num_per_pot (POT).
+PI0_BMPT = ["production_channel pi0_decay", "production_distribution bmpt"]
+SMOKE |= {
+    "adp_pi0_electron_m0": ("he_pi0_cuboid_m005", _adp(ma=0.0), PI0_BMPT, "Electron_Scatter"),
+    "adp_eta_electron": ("he_eta_cuboid_m005", _adp(mA=0.3),
+                         ["production_channel eta_decay", "production_distribution bpmt_k0",
+                          "meson_per_pi0 0.0333333333333"], "Electron_Scatter"),
+    "adp_bremdp_electron": ("he_pi0_cuboid_m005", _adp(),
+                            ["production_channel brem_dp", "production_distribution bmpt", "num_per_pot 1"],
+                            "Electron_Scatter"),
+    "adp_bremaxion_electron": ("he_pi0_cuboid_m005", _adp(),
+                               ["production_channel brem_axion", "production_distribution bmpt", "num_per_pot 1"],
+                               "Electron_Scatter"),
+    "adp_pi0_gamma_a": ("he_pi0_cuboid_m005", _adp(g=1.5e-5), PI0_BMPT, "DP_gamma_a_Decay"),
+    "adp_pi0_eea": ("he_pi0_cuboid_m005", _adp(g=1.5e-5), PI0_BMPT, "DP_e_ep_a_Decay"),
+    "adp_reactor_gamma_a": ("he_pi0_cuboid_m005", _adp(g=1.5e-5),
+                            ["production_channel Reactor_Production", "production_distribution bmpt"],
+                            "DP_gamma_a_Decay"),
+    "adp_bremdp_gamma_a": ("he_pi0_cuboid_m005", _adp(g=1.5e-5),
+                           ["production_channel brem_dp", "production_distribution bmpt", "num_per_pot 1"],
+                           "DP_gamma_a_Decay"),
+}
+
+
 def card(base, model, channel, signal):
     src = CARDS / f"{base}.dat"
     src = src if src.exists() else CARDS / "ref" / f"{base}.dat"
