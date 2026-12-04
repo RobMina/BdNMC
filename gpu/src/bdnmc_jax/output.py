@@ -42,6 +42,7 @@ import numpy as np
 
 from . import card as cardmod, rng
 from .constants import MASS_ELECTRON, MASS_ETA, MASS_NEUTRON, MASS_PION_NEUTRAL, MASS_PROTON, momega, mphi, mrho
+from .axion import ADP_KEYS
 from .idm import IDM_KEYS
 from .pion_inelastic import MDELTA, SPECIES
 
@@ -49,11 +50,13 @@ from .pion_inelastic import MDELTA, SPECIES
 # start with the V). Channel name in the summary file: DMGenerator::Channel_Name.
 PARENT = {"pi0_decay": ("pion", MASS_PION_NEUTRAL), "eta_decay": ("eta", MASS_ETA), "rho_decay": ("rho", mrho),
           "omega_decay": ("omega", momega), "phi_decay": ("phi", mphi), "V_decay": None, "Brem_V": None,
-          "Proton_Bremsstrahlung": ("", 0.0), "proton_brem": None}
+          "Proton_Bremsstrahlung": ("", 0.0), "proton_brem": None,
+          "brem_dp": None, "brem_axion": None, "Reactor_Production": None}  # Axion_Dark_Photon (_adp_lines)
 # Pseudoscalar_Mediator's parent line is the BeamDistribution proton as stock writes it: no name, mass 0, momentum
 # sqrt(E_beam^2 - m_p^2) along z (Proton_Brem::GenDM pushes it unrotated); its DMGenerator's Channel_Name is empty
 CHANNEL_NAME = {"V_decay": "Dark_Bremsstrahlung", "Brem_V": "Dark_Bremsstrahlung", "Proton_Bremsstrahlung": "",
-                "proton_brem": "Dark_Bremsstrahlung"}  # proton_brem: Dark_Scalar's Generic_Bremsstrahlung
+                "proton_brem": "Dark_Bremsstrahlung",  # proton_brem: Dark_Scalar's Generic_Bremsstrahlung
+                "brem_dp": "Dark_Bremsstrahlung", "brem_axion": "Dark_Bremsstrahlung"}  # Axion_Dark_Photon
 # Dark_Scalar's decay leptons by decay channel (scalar.CHANNELS): (name, PDG code) of the first and second
 SCALAR_LEPTONS = ((("Decay_Electron", 11), ("Decay_Positron", -11)), (("Decay_Muon", 13), ("Decay_Antimuon", -13)))
 FORMAT = "bdnmc-jax-events/1"
@@ -109,10 +112,12 @@ def target_masses(res, rows=None):
     return table[idx]
 HDF5_KEYS = ("block", "trial", "slot", "prob", "L", "dm", "electron", "recoil_dm", "vertex", "mediator", "parent",
              "crossing", "origin", "med_mass", "channel", "timing", "target", "delta", "nucleon",
-             "species", "lepton2", "decay_channel", "lepton_crossing") + IDM_KEYS  # per accepted DM, after event
+             "species", "lepton2", "decay_channel", "lepton_crossing") + IDM_KEYS + ADP_KEYS  # per accepted DM,
+# after event
 # and weight;
 # channel: index into the run's channels (attribute `channels`), cards with several production channels only;
-# IDM_KEYS: Inelastic_Dark_Matter (idm.IDM_KEYS)
+# IDM_KEYS: Inelastic_Dark_Matter (idm.IDM_KEYS), also Axion_Dark_Photon's state, origin and decay products;
+# ADP_KEYS: Axion_Dark_Photon (axion.ADP_KEYS)
 
 
 def _channels(res):
@@ -201,7 +206,7 @@ def _particle(name, p4, m, origin, end, cross=(0.0, 0.0)):
 def _model_report(card, fmt):
     """Model::Report: Kinetic_Mixing's m_V m_chi epsilon alpha_D, Pseudoscalar's m_a m_chi g_chi g_quark g_e,
     Scalar_Mediator's m_S epsilon_q epsilon_l epsilon_W Gamma_S, Inelastic_Dark_Matter's m_A m_1 m_2 epsilon alpha_D
-    Gamma(chi_2) Gamma_A."""
+    Gamma(chi_2) Gamma_A, Axion_Dark_Photon's m_a m_A epsilon gagg gagpg gagpgp A_width."""
     if card.model == "Dark_Scalar":
         from . import scalar
         m_s, eps_l, eps_q, eps_w = scalar.params(card)
@@ -210,6 +215,9 @@ def _model_report(card, fmt):
         from . import idm
         md = idm.from_card(card)
         vals = (md.mA, md.m1, md.m2, md.eps, md.alpha_d, md.dm2_width, md.wA)
+    elif card.model == "Axion_Dark_Photon":
+        from . import axion
+        vals = axion.from_card(card).report()
     elif card.model == "Pseudoscalar_Mediator":
         vals = [card.get(k) for k in ("dark_mediator_mass", "dark_matter_mass", "g_chi", "g_quark",
                                       "g_pseudoscalar_electron")]
@@ -259,9 +267,10 @@ def write_text(res, path, summary_path=None, run=None):
             # weighted: stock prints the event's scatter probability (pMax, reset per DM) after the event number
             head = f"event {event[i]}" + (f" {_g10(c['prob'][r0])}" if res.get("weighted") else "")
             lines = [head + "\n"]
-            if card.model in ("Dark_Scalar", "Inelastic_Dark_Matter"):
+            if card.model in ("Dark_Scalar", "Inelastic_Dark_Matter", "Axion_Dark_Photon"):
                 lines += (_scalar_lines(c, rows[i:j], card) if card.model == "Dark_Scalar" else
-                          _idm_lines(c, rows[i:j], chans, _idm_targets(card)))
+                          _adp_lines(c, rows[i:j], chans, card.signal_channel) if card.model == "Axion_Dark_Photon"
+                          else _idm_lines(c, rows[i:j], chans, _idm_targets(card)))
                 lines.append(f"endevent {event[i]}\n\n")
                 f.write("".join(lines))
                 i = j
@@ -446,6 +455,83 @@ def _idm_decay(c, r, vtx, m1):
     return out
 
 
+# Axion_Dark_Photon's decay products by channel (axion.CHANNEL_*): (name, PDG code) of each written product
+ADP_DECAY = ((("Decay_Photon", 22), ("Decay_Axion", 0)),
+             (("Decay_Electron", 11), ("Decay_Positron", -11), ("Decay_Axion", 0)))
+
+
+def _adp_lines(c, rows, chans, signal):
+    """An Axion_Dark_Photon event (the accepted candidates `rows` of one trial, in slot order) as stock's particle
+    list holds it (a candidate that does not scatter or decay is erased):
+    - meson production: the meson (`Pi0`, `eta`) from (0, 0, 0, 0), end zero;
+    - brem_dp with a decaying A': the decay's `Photon` when it hits, from the decay point, end zero;
+    - the candidates in stock's order (the chain's `Axion` from the A' decay point; the second `Dark_Photon` entry;
+      the primary `Axion`; the `Dark_Photon`), each from its origin to its interaction or decay point with its
+      detector entry and exit; under a DP decay signal the meson's primary `Axion` is not a candidate and is written
+      when it hits, from (0, 0, 0, 0), end zero;
+    - after a scatter, `Recoil_Dark_Photon` (an axion scattered) or `Recoil_Axion` and the `Electron`, from the
+      interaction point, end zero;
+    - at the end, in candidate order, the products that hit of each scattered axion's Recoil_Dark_Photon decay
+      (`Decay_Photon` `Decay_Axion`, from its decay point) or of the signal decay (`Decay_Photon` `Decay_Axion`, or
+      `Decay_Electron` `Decay_Positron` `Decay_Axion`, from the decay vertex)."""
+    from . import axion
+    zero4 = (0.0, 0.0, 0.0, 0.0)
+    r0 = rows[0]
+    info = chans[int(c["channel"][r0]) if "channel" in c else 0]["adp"]
+    m = {1: info["ma"], 2: info["mA"]}
+    names = {1: "Axion", 2: "Dark_Photon"}
+    nce = signal == axion.ELECTRON
+    out, tail = [], []
+    if info["mode"] == "meson":
+        out.append(_particle(info["meson"], c["parent"][r0], info["m_meson"], zero4, zero4))
+    if info["photon_written"]:
+        cr = c["adp_photon_crossing"][r0]
+        if cr[1] > cr[0]:
+            out.append(_particle("Photon", c["adp_photon"][r0], 0.0, tuple(c["adp_dp_end"][r0]), zero4, tuple(cr)))
+    by_slot = {int(c["slot"][r]) // rng.BLOCK: r for r in rows}
+
+    def candidate(r):
+        s = int(c["dm_state"][r])
+        v = tuple(c["vertex"][r])
+        out.append(_particle(names[s], c["dm"][r], m[s], tuple(c["dm_origin"][r]), v, tuple(c["crossing"][r])))
+        if nce:
+            out.append(_particle(("Recoil_Dark_Photon", "Recoil_Axion")[s - 1], c["recoil_dm"][r], m[3 - s], v,
+                                 zero4))
+            out.append(_particle("Electron", c["electron"][r], MASS_ELECTRON, v, zero4))
+            tail.extend(_adp_decay(c, r, tuple(c["recoil_end"][r]), info))
+        else:
+            tail.extend(_adp_decay(c, r, v, info))
+
+    for k in (0, 1):  # the chain's axion, the second A' entry
+        if k in by_slot:
+            candidate(by_slot[k])
+    if axion.AXION in by_slot:
+        candidate(by_slot[axion.AXION])
+    elif info["axion_written"] == "hit":
+        cr = c["adp_axion_crossing"][r0]
+        if cr[1] > cr[0]:
+            out.append(_particle("Axion", c["adp_axion"][r0], m[1], zero4, zero4, tuple(cr)))
+    if axion.DP in by_slot:
+        candidate(by_slot[axion.DP])
+    return out + tail
+
+
+def _adp_decay(c, r, vtx, info):
+    """The lines of candidate row r's decay products that hit (recoil_*), from `vtx`, end zero."""
+    ch = int(c["recoil_channel"][r])
+    if ch > 1:
+        return []
+    zero4 = (0.0, 0.0, 0.0, 0.0)
+    hit, cross = c["recoil_hit"][r], c["recoil_crossing"][r]
+    masses = ((0.0, info["ma"]), (MASS_ELECTRON, MASS_ELECTRON, info["ma"]))[ch]
+    out = []
+    for i, (name, _) in enumerate(ADP_DECAY[ch]):
+        if hit[i]:
+            out.append(_particle(name, c[("recoil_l1", "recoil_l2", "recoil_chi1")[i]][r], masses[i], vtx, zero4,
+                                 tuple(cross[2 * i:2 * i + 2])))
+    return out
+
+
 def write_hdf5(res, path, extra_attrs=None):
     """Write the accepted DM rows to an HDF5 file (group `accepted`, one row per DM) with the run's settings as
     attributes. Needs h5py (`pip install h5py`). Returns the number of rows written. A streamed `pipeline.events`
@@ -527,6 +613,9 @@ def write_hepevt(res, path, origin=(0.0, 0.0, 0.0), rotation=None, length_unit="
     if card.model == "Dark_Scalar":
         return _scalar_hepevt(res, c, rows, event, path, origin, rotation, length_unit, time_unit, links,
                               per_interaction)
+    if card.model == "Axion_Dark_Photon":
+        return _adp_hepevt(res, c, rows, event, path, origin, rotation, length_unit, time_unit, dm_pdg, dm_status,
+                           links, per_interaction)
     if card.model == "Inelastic_Dark_Matter":
         return _idm_hepevt(res, c, rows, event, path, origin, rotation, length_unit, time_unit, dm_pdg, dm_status,
                            links, per_interaction)
@@ -646,6 +735,62 @@ def _idm_hepevt(res, c, rows, event, path, origin, rotation, length_unit, time_u
                     out.append(line(1, IDM_DECAY_LEPTONS[ch][i][1], c[key][r], idm.LEPTONS[ch], v))
                 else:
                     out.append(line(dm_status, dm_pdg, c[key][r], m1, v))
+        return out
+
+    if per_interaction:
+        starts = np.arange(len(event))
+    else:
+        starts = np.flatnonzero(np.r_[True, event[1:] != event[:-1]]) if len(event) else np.zeros(0, int)
+    ends = np.r_[starts[1:], len(event)]
+    with open(path, "w") as f:
+        for i, (a, b) in enumerate(zip(starts, ends)):
+            lines = [x for r in rows[a:b] for x in particles(r)]
+            f.write(f"{i} {len(lines)}\n" + "".join(lines))
+    return len(starts)
+
+
+def _adp_hepevt(res, c, rows, event, path, origin, rotation, length_unit, time_unit, dm_pdg, dm_status, links,
+                per_interaction):
+    """write_hepevt for Axion_Dark_Photon. Each accepted Electron_Scatter contributes its recoil electron (status 1,
+    11) and its outgoing axion or A' (status `dm_status`, PDG `dm_pdg`) at the interaction point, then, when the
+    outgoing A' decays and a product hits the detector, the products that hit (the photon status 1, PDG 22; the
+    axion as the DM) at the decay point. Each accepted DP decay contributes its products at the decay vertex (the
+    photon, or e- and e+, status 1; the axion as the DM)."""
+    from . import axion
+    card = cardmod.parse_card(res["card"])
+    md = axion.from_card(card)
+    nce = card.signal_channel == axion.ELECTRON
+    rot = np.eye(3) if rotation is None else np.asarray(rotation, dtype=float)
+    scale_x, scale_t = LENGTH_UNITS[length_unit], TIME_UNITS[time_unit]
+    o = np.asarray(origin, dtype=float)
+    g = "{:.10g}".format
+
+    def line(status, pdg, p4, mass, v):
+        p4 = np.asarray(p4, dtype=np.float64)
+        p = rot @ p4[1:]
+        x = rot @ (np.asarray(v[:3], dtype=float) - o) * scale_x
+        return (f"{status} {pdg} {links} {g(p[0])} {g(p[1])} {g(p[2])} {g(p4[0])} {g(mass)} "
+                f"{g(x[0])} {g(x[1])} {g(x[2])} {g(v[3] * scale_t)}\n")
+
+    def particles(r):
+        v = np.asarray(c["vertex"][r], dtype=float)
+        ch = int(c["recoil_channel"][r])
+        out = []
+        if nce:
+            s = int(c["dm_state"][r])
+            out.append(line(1, 11, c["electron"][r], MASS_ELECTRON, v))
+            out.append(line(dm_status, dm_pdg, c["recoil_dm"][r], (md.ma, md.mA)[2 - s], v))
+            hit = np.asarray(c["recoil_hit"][r], bool)
+            if ch > 1 or not hit.any():
+                return out
+            v = np.asarray(c["recoil_end"][r], dtype=float)
+        else:
+            hit = np.asarray(c["recoil_hit"][r], bool)
+        masses = ((0.0, md.ma), (MASS_ELECTRON, MASS_ELECTRON, md.ma))[ch]
+        for i, (_, pdg) in enumerate(ADP_DECAY[ch]):
+            if hit[i]:
+                p4 = c[("recoil_l1", "recoil_l2", "recoil_chi1")[i]][r]
+                out.append(line(1, pdg, p4, masses[i], v) if pdg else line(dm_status, dm_pdg, p4, masses[i], v))
         return out
 
     if per_interaction:

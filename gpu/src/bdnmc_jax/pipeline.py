@@ -24,7 +24,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import (branching, brem, card as cardmod, decay, detector, electron, idm, nucleon, offshell, output, parents,
+from . import (axion, branching, brem, card as cardmod, decay, detector, electron, idm, nucleon, offshell, output, parents,
                particle_list, inelastic_nucleon, pion_inelastic, pseudoscalar, rng, scalar)
 from . import PRECISION
 from .constants import MASS_ELECTRON as Me, MASS_PION_NEUTRAL, MASS_ETA, momega, mphi, mrho, pi, speed_of_light
@@ -59,7 +59,8 @@ class Channel:
     # brem: test both DM against the detector independently (Two_Body_Decay_Gen, Pseudoscalar_Mediator); False is
     # the Dark_Photon brem's short-circuit (the second DM only when the first misses)
     both_dm: bool = False
-    # Inelastic_Dark_Matter (kind "idm"): the channel's idm.Production (static)
+    # Inelastic_Dark_Matter (kind "idm"): the channel's idm.Production; Axion_Dark_Photon (kind "adp"):
+    # axion.Production (static)
     model: object = None
 
 
@@ -123,8 +124,12 @@ def _detector_and_signal(card, parent_sampler):
     if parent_sampler not in PARENT_SAMPLERS:
         raise ValueError(f"parent_sampler {parent_sampler!r} not in {PARENT_SAMPLERS}")
     if card.model not in ("Dark_Photon", "Dark_Photon_DM", "Pseudoscalar_Mediator", "Dark_Scalar",
-                          "Inelastic_Dark_Matter"):
+                          "Inelastic_Dark_Matter", "Axion_Dark_Photon"):
         raise NotImplementedError(f"model {card.model}")
+    if card.model == "Axion_Dark_Photon":
+        if card.signal_channel not in axion.SIGNALS:
+            raise NotImplementedError(f"Axion_Dark_Photon with signal channel {card.signal_channel}")
+        return detector.from_card(card), _adp_signal(card, _adp_model(card))
     if card.model == "Inelastic_Dark_Matter":
         if card.signal_channel not in idm.SIGNALS:
             raise NotImplementedError(f"Inelastic_Dark_Matter with signal channel {card.signal_channel}")
@@ -197,6 +202,8 @@ def _offset(ch):
 def _channel_body(card, ch, parent_sampler):
     if card.model == "Inelastic_Dark_Matter":
         return _idm_channel(card, ch, parent_sampler)
+    if card.model == "Axion_Dark_Photon":
+        return _adp_channel(card, ch, parent_sampler)
     if card.model == "Pseudoscalar_Mediator":
         return _pseudoscalar_channel(card, ch, parent_sampler)
     if card.model == "Dark_Scalar":
@@ -421,6 +428,163 @@ def _idm_channel(card, ch, parent_sampler):
     raise NotImplementedError(f"Inelastic_Dark_Matter with {ch.production_channel} and {ch.production_distribution}")
 
 
+_ADP_CACHE = {}
+
+
+def _adp_model(card):
+    key = axion.params(card)
+    if key not in _ADP_CACHE:
+        _ADP_CACHE[key] = axion.model(*key)
+    return _ADP_CACHE[key]
+
+
+def _adp_signal(card, md):
+    """axion.build_signal, cached on everything its tables depend on."""
+    key = ("signal", axion.params(card), card.signal_channel, card.keymap.get("kinetic_energy_cut"),
+           card.min_scatter_energy, card.max_scatter_energy, card.min_scatter_angle, card.max_scatter_angle,
+           card.get("dm_energy_resolution", 0.1), card.get("max_dm_energy", card.beam_energy),
+           tuple((m.electron_number, m.number_density) for m in card.materials), PRECISION)
+    if key not in _ADP_CACHE:
+        _ADP_CACHE[key] = axion.build_signal(card, md)
+    return _ADP_CACHE[key]
+
+
+def _adp_channel(card, ch, parent_sampler):
+    """Axion_Dark_Photon::Prepare_Production_Channel: pi0_decay and eta_decay (meson -> gamma a A', Vnum = the
+    Riemann-sum branching ratio x POT x meson_per_pi0 x pi0_per_POT), brem_dp and brem_axion (the card's parent
+    distribution with the particle's mass, Vnum = POT x num_per_pot) and Reactor_Production (DP decay signals, Vnum =
+    POT). Refused: what gives stock zero signal (brem_dp or brem_axion with a DP decay signal) or fails
+    (Reactor_Production with Electron_Scatter), brem and reactor distributions other than bmpt (not validated),
+    position offsets, timing cuts, the envelope sampler."""
+    md = _adp_model(card)
+    nce = card.signal_channel == axion.ELECTRON
+    pc = ch.production_channel
+    if parent_sampler != "stock":
+        raise NotImplementedError("parent_sampler 'envelope' is not validated for Axion_Dark_Photon")
+    if _offset(ch) is not None or card.timing_cut > 0:
+        raise NotImplementedError("Axion_Dark_Photon with a position_offset or a timing_cut is not validated")
+    common = {"ma": md.ma, "mA": md.mA, "g": md.g, "tauA": md.tauA}
+    if pc in axion.MESONS:
+        if ch.production_distribution not in axion.MESON_DISTS[pc]:
+            raise NotImplementedError(f"Axion_Dark_Photon {pc} with {ch.production_distribution}")
+        key = ("meson", axion.params(card), pc)
+        if key not in _ADP_CACHE:
+            m_meson = axion.MESONS[pc][1]
+            br = axion.meson_br(md, pc)
+            bar = idm.find_bar(axion.meson_amp(md, m_meson), m_meson, 0.0, md.ma, md.mA) if br > 0 else 0.0
+            _ADP_CACHE[key] = (br, bar)
+        br, bar = _ADP_CACHE[key]
+        if br <= 0:  # m_a + m_A > m_meson: stock sets Vnum 0 (Do_Nothing_Gen)
+            raise ClosedChannel(f"{pc} is closed (m_a + m_A > the meson mass)")
+        m_meson = axion.MESONS[pc][1]
+        pr = axion.Production("meson", m_meson, chain=nce and md.width > 0, photon_tested=False,
+                              axion_candidate=nce, dp_candidate=True, bar_meson=bar, **common)
+        dist, fmax = _meson_dist(card, ch)
+        vnum = br * card.pot * ch.meson_per_pi0 * card.pi0_per_pot  # Axion_Dark_Photon.cpp:232
+        return Channel(pc, m_meson, dist, float(fmax), vnum, md.mA, md.ma, kind="adp", model=pr)
+    if pc in axion.BREM or pc == axion.REACTOR:
+        if ch.production_distribution != "bmpt":
+            raise NotImplementedError(f"Axion_Dark_Photon {pc} with {ch.production_distribution} (validated: bmpt)")
+        if pc == axion.REACTOR:
+            if nce:
+                raise NotImplementedError("Reactor_Production with Electron_Scatter: stock's "
+                                          "Prepare_Production_Channel fails")
+            pr = axion.Production("reactor", 0.0, chain=False, photon_tested=False, axion_candidate=False,
+                                  dp_candidate=True, bar_meson=0.0, **common)
+            m_part, vnum = md.mA, card.pot
+        else:
+            if not nce:
+                raise NotImplementedError(f"{pc} with {card.signal_channel}: stock decays (brem_dp) or never makes "
+                                          "(brem_axion) the A', so its signal is 0")
+            if pc == "brem_dp":
+                chain = md.width > 0
+                pr = axion.Production("brem_dp", 0.0, chain=chain, photon_tested=True, axion_candidate=False,
+                                      dp_candidate=not chain, bar_meson=0.0, **common)
+                m_part = md.mA
+            else:
+                pr = axion.Production("brem_axion", 0.0, chain=False, photon_tested=False, axion_candidate=True,
+                                      dp_candidate=False, bar_meson=0.0, **common)
+                m_part = md.ma
+            vnum = card.pot * cardmod.stod(ch.raw.get("num_per_pot", "0"))
+            if vnum <= 0:
+                raise ValueError(f"{pc} with num_per_pot 0: stock's Vnum is 0 (no DM production expected)")
+        dist, fmax = _meson_dist(card, ch)
+        return Channel(pc, m_part, dist, float(fmax), vnum, md.mA, md.ma, kind="adp", model=pr)
+    raise NotImplementedError(f"Axion_Dark_Photon with {pc}")
+
+
+def _adp_block(det, sc, ch, seed, chan_index, block_index, n_valid, cap):
+    """Pass 1 for one Axion_Dark_Photon block, as _idm_block: the parents (meson, or the brem / reactor particle
+    with its mass), the production chain (axion.produce), its candidates (axion.N_SLOTS per trial in stock's list
+    order axion.SLOTS) and their signal probabilities; for those that reach the detector, the scatter
+    (Electron_Scatter: channel, recoils, interaction point; a scattered axion's Recoil_Dark_Photon decay for the
+    output) or the A''s decay (DP_gamma_a_Decay, DP_e_ep_a_Decay: vertex, products), drawn ahead of the accept.
+    `electron` is the recoil electron or the first decay product (`lepton2` the second, `recoil_dm` the third, the
+    axion of e e a); `recoil_dm` the outgoing particle after a scatter."""
+    pr = ch.model
+    n, K = rng.BLOCK, axion.N_SLOTS
+    key = rng.block_key(seed, chan_index, block_index)
+    par, pinfo = parents.sample_block(ch.dist, key, n, ch.fmax, ch.m_meson)
+    ev, dinfo, cand = axion.produce(pr, key, par, det)
+    valid = jnp.tile(jnp.arange(n) < n_valid, K)
+    L, state = cand["L"], cand["state"]
+    hit = (L > 0) & valid
+    if sc.kind == "nce":
+        prob = jnp.where(hit, idm.scatter_channels(sc.tt, sc.lens, state, cand["dm"][:, 0], L).sum(0), 0.0)
+    else:
+        prob = axion.dp_probability(sc, cand["dm"], hit, cand["t_in"], cand["t_out"])
+    idx = jnp.nonzero(hit, size=cap, fill_value=K * n)[0]
+    count = jnp.sum(hit)
+    safe = jnp.minimum(idx, K * n - 1)
+    trial = safe % n
+    cdm, corig, ct_in, ct_out, cst, cL = (cand[k][safe] for k in ("dm", "origin", "t_in", "t_out", "state", "L"))
+    u_acc = rng.uniform(key, rng.ACCEPT, (K * n,))[safe]
+    u_pos = rng.uniform(key, rng.POSITION, (K * n,))[safe]
+    live = prob[safe] > 0
+    z4 = jnp.zeros((cap, 4), cdm.dtype)
+    infos, sizes = [dinfo], [n]
+    if sc.kind == "nce":
+        target, e4, r4, ok, done, sinf = idm.scatter(sc.tt, sc.lens, jax.random.fold_in(key, rng.RECOIL), cdm, cst,
+                                                     cL, live & (jnp.arange(cap) < count))
+        infos.append(sinf)
+        sizes.append(cap)
+        vtx = idm.interaction_point(cdm, corig, ct_in, ct_out, u_pos)
+        ang_ok, recoil_done, lepton2 = live & ok, done | ~live, z4
+        if sc.tauA > 0:
+            rv, rch, rprods = axion.recoil_decay(sc, jax.random.fold_in(key, rng.IDM_RECOIL_DECAY), r4, vtx,
+                                                 cst == 1)
+        else:
+            rv, rch, rprods = z4, jnp.full(cap, axion.CHANNEL_NONE, jnp.int32), (z4, z4, z4)
+        dchan = rch
+        e_finite = jnp.isfinite(e4).all(axis=-1) & jnp.isfinite(r4).all(axis=-1)
+    else:
+        u = rng.uniform(key, rng.SIGNAL_DECAY, (K * n,))[safe]
+        rv, rch, rprods, sinf = axion.dp_decay(sc, jax.random.fold_in(key, rng.SIGNAL_DECAY), cdm, corig, ct_in,
+                                               ct_out, u)
+        infos.append(sinf)
+        sizes.append(cap)
+        vtx, dchan, e4, lepton2, r4 = rv, rch, rprods[0], rprods[1], rprods[2]
+        target, ang_ok, recoil_done = jnp.zeros(cap, jnp.int32), live, jnp.ones(cap, bool)
+        e_finite = jnp.isfinite(e4).all(axis=-1) & jnp.isfinite(lepton2).all(axis=-1) & jnp.isfinite(vtx).all(-1)
+    rhit, rcross = axion.hits(det, rv, rprods, rch)
+    decays_ok, _ = idm.sampler_ok(infos, sizes)
+    row = jnp.arange(cap) < count
+    at = lambda k: ev[k][trial]  # noqa: E731
+    return {
+        "count": count, "prob_sum": jnp.sum(prob), "parent_info": pinfo, "decays_ok": decays_ok,
+        "sampler_info": {f"{i}_{k}": v for i, info in enumerate(infos) for k, v in info.items()},  # diagnostics
+        "slot": idx, "trial": trial, "prob": prob[safe], "u_acc": u_acc, "ang_ok": ang_ok,
+        "recoil_done": recoil_done, "e_finite": e_finite,
+        "recoil_ok": jnp.all(~row | recoil_done), "e_ok": jnp.all(~(row & live) | e_finite),
+        "ldet_ok": jnp.all(~valid | ~jnp.isnan(L)),
+        "dm": cdm, "electron": e4, "recoil_dm": r4, "vertex": vtx, "parent": par[trial], "mediator": at("adp_axion"),
+        "L": cL, "crossing": jnp.stack([ct_in, ct_out], axis=-1), "target": target, "lepton2": lepton2,
+        "decay_channel": dchan, "dm_state": cst, "dm_origin": corig,
+        "recoil_channel": rch, "recoil_end": rv, "recoil_l1": rprods[0], "recoil_l2": rprods[1],
+        "recoil_chi1": rprods[2], "recoil_hit": rhit, "recoil_crossing": rcross,
+    } | {k: at(k) for k in axion.ADP_KEYS}
+
+
 def _idm_block(det, sc, ch, seed, chan_index, block_index, n_valid, cap):
     """Pass 1 for one Inelastic_Dark_Matter block: the parents (meson or brem A'), the production chain
     (idm.produce), its candidates (idm.N_SLOTS per trial, slot = k x BLOCK + trial, k in stock's list order
@@ -623,6 +787,8 @@ def _block(det, sc, ch, e_density, seed, chan_index, block_index, n_valid, cap):
         return _scalar_block(det, sc, ch, seed, chan_index, block_index, n_valid, cap)
     if ch.kind == "idm":
         return _idm_block(det, sc, ch, seed, chan_index, block_index, n_valid, cap)
+    if ch.kind == "adp":
+        return _adp_block(det, sc, ch, seed, chan_index, block_index, n_valid, cap)
     n = rng.BLOCK
     key = rng.block_key(seed, chan_index, block_index)
     origin, m_med = None, None
@@ -762,7 +928,7 @@ def blocks_batch(det, sc, ch, e_density, seed, chan_index, block_indices, n_vali
 IDM_KEYS = idm.IDM_KEYS
 CANDIDATE_KEYS = ("block", "trial", "slot", "prob", "u_acc", "ang_ok", "dm", "electron", "recoil_dm", "vertex",
                   "parent", "mediator", "L", "crossing", "origin", "med_mass", "channel", "timing", "target", "delta",
-                  "nucleon", "species", "lepton2", "decay_channel", "lepton_crossing") + IDM_KEYS
+                  "nucleon", "species", "lepton2", "decay_channel", "lepton_crossing") + IDM_KEYS + axion.ADP_KEYS
 # origin: particle_list channels and position offsets; med_mass: off-shell decays; channel: cards with several
 # channels, where every channel's rows carry all of these keys (_uniform); timing: cards with a timing_cut;
 # target: NCE_nucleon (0 proton, 1 neutron; coherent, the material's index; `electron` then holds that target);
@@ -926,6 +1092,7 @@ def _result(card_path, run, n_trials, batch, parent_sampler, stats, cat):
                  "kind": ch.kind, "mixing": ch.mixing, "vnum": ch.vnum, "trials": t, "n_hits": s["n_hits"],
                  "prob_sum": s["prob_sum"], "parent_over_bar": s["over_bar"]}
                 | ({"idm": idm.output_info(ch.model, card.signal_channel)} if ch.kind == "idm" else {})
+                | ({"adp": axion.output_info(ch.model, card.signal_channel)} if ch.kind == "adp" else {})
                 for ch, t, s in zip(chans, trials_c, stats["channels"])]
     return {"card": str(card_path), "seed": run["seed"], "n_trials": n_trials,
             "blocks": [run["blocks"].start, run["blocks"].stop], "trials": sum(trials_c), "n_hits": stats["n_hits"],

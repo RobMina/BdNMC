@@ -494,3 +494,39 @@ def test_idm(dump):
             got = idm.dsigma_n(E1, E4, mi, mo, mt, k == 2, mA, ad, eps)
         close(got, ds, 1e8)
         close(float(idm.theta_from_e4(E1, E4, mi, mt, mo, mt)), th, 1e8)
+
+
+def test_adp(dump):
+    if "adp_gamma" not in dump:
+        pytest.skip("v0_dump.txt predates the Axion_Dark_Photon entries (rebuild the harness)")
+    from bdnmc_jax import axion, idm
+    from bdnmc_jax.constants import MASS_PION_NEUTRAL as MPI
+    for g, ma, mA, w in dump["adp_gamma"]:
+        close(axion.gamma_a_gamma(ma, mA, g), w, 1e3)  # (mA^2 - ma^2)^3 cancels near mA = ma
+    g = 1e-4
+    amps = {0: lambda m0, a, b, c3: (lambda s12, s23: axion.meson_amp2(s12, s23, MPI, a, b, c3, g)),
+            1: lambda m0, a, b, c3: (lambda s12, s23: axion.meson_amp2(s12, s23, MPI, a, b, c3, g)),
+            2: lambda m0, a, b, c3: (lambda s12, s23: axion.meson_amp2(s12, s23, m0, a, b, c3, g)),
+            3: lambda m0, a, b, c3: (lambda s12, s23: axion.eea_amp2(s12, s23, m0, a, c3, g))}
+    geom = {}
+    for k, m0, a, b, c3, m12, c, m23s, amp, dw in dump["adp_threebody"]:
+        k = int(k)
+        geom[k] = (m0, a, b, c3)
+        f = amps[k](m0, a, b, c3)
+        close(idm.cos_to_m23s(m12 * m12, c, m0, a, b, c3), m23s, 1e3)
+        close(f(m12 * m12, m23s), amp, 1e5)  # sums of terms of both signs
+        close(idm.d_width(f, np.array(m12), np.array(c), m0, a, b, c3), dw, 1e5)
+    for k, width, br in dump["adp_br"]:
+        m0, a, b, c3 = geom[int(k)]
+        # the 100 x 100 Riemann sum, summed in another order
+        close(axion.riemann_width(amps[int(k)](m0, a, b, c3), m0, a, b, c3) / width, br, 1e5)
+    mA = 0.05
+    for ma, d, E1, lo, hi in dump["adp_e4"]:
+        mi, mo = (mA, ma) if d else (ma, mA)
+        glo, ghi = idm.e4_window(E1, mi, Me, mo, Me, xp=np)
+        close(glo, lo, 1e8)
+        close(ghi, hi, 1e8)
+    for ma, d, E1, E4, ds in dump["adp_dsigma"]:
+        close(axion.dsigma_ax(E1, E4, int(d), mA, g), ds, 1e8)  # t = 2 m_e^2 - 2 m_e E4 cancels near E4 = m_e
+    for s, t, mA_, amp in dump["adp_amp"]:
+        close(axion.axion_dp_amp(s, t, mA_, Me, g), amp, 1e6)

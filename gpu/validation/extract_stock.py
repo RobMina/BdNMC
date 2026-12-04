@@ -17,6 +17,12 @@ its `Recoil_Dark_Matter_<1|2>` and target (`Electron`, `Proton`, `Neutron` or th
 `Pi0` or `eta` line, or its first `Dark_Photon` line (brem). DM2_Signal_Decay writes the decayed `Dark_Matter_2`
 (end: its decay point) and, at the end of the event, its products that hit (`Decay_Electron` `Decay_Positron`
 `Decay_Dark_Matter_1`, or the muons); a `Dark_Matter_1` without a recoil after it is not a candidate (skipped).
+Axion_Dark_Photon (extract_adp): Electron_Scatter writes each scattered `Axion` or `Dark_Photon` followed by its
+`Recoil_Dark_Photon` or `Recoil_Axion` and the `Electron`; the parent is the event's `Pi0` or `eta` line, or the
+candidate itself (brem_axion, Reactor_Production), or none (brem_dp with a decaying A': NaN). DP_gamma_a_Decay and
+DP_e_ep_a_Decay write the decayed `Dark_Photon` (end: its decay point) and, at the end of the event, its products
+(`Decay_Photon` `Decay_Axion`, or `Decay_Electron` `Decay_Positron` `Decay_Axion`); a meson's `Axion` that hits is
+not a candidate there (skipped).
 Particle line: name E px py pz m x0 y0 z0 t0 x1 y1 z1 t1 KE p*c0 p*c1 (Particle::report).
 Usage: extract_stock.py <events.dat> <out.npz>
 """
@@ -160,13 +166,90 @@ def extract_idm(path):
     return {k: np.array(v) for k, v in rows.items() if v}
 
 
+ADP_DECAY = {"Decay_Photon": 0, "Decay_Electron": 0, "Decay_Positron": 1}  # Decay_Axion: 1 (gamma a), 2 (e e a)
+
+
+def _events(path):
+    events, cur = [], None
+    with open(path) as f:
+        for line in f:
+            if line.startswith("event "):
+                cur = []
+                events.append(cur)
+            elif line.startswith(("Run ", "endevent", " Summary")) or not line.strip() or cur is None:
+                continue
+            else:
+                cur.append(line.split())
+    return events
+
+
+def extract_adp(path):
+    """Axion_Dark_Photon events. Electron_Scatter: per scattered axion or A' its four-momentum (`dm`), state
+    (`dm_state` 1 axion, 2 A'), origin (`dm_origin`), interaction point (`vertex`), recoil electron (`electron`),
+    outgoing particle (`recoil_dm`) and the event's parent. DP decays: per decayed A' the same `dm`, `dm_origin`,
+    `vertex` (its decay point) and parent, and its products (`electron` the photon or e-, `lepton2` the axion or e+,
+    `recoil_dm` the e e a axion; NaN when not written, `product_hit` which were)."""
+    rows = {k: [] for k in ("dm", "dm_state", "dm_origin", "vertex", "parent", "electron", "recoil_dm", "lepton2",
+                            "product_hit")}
+    nan4 = [np.nan] * 4
+    for ev in _events(path):
+        names = [t[0] for t in ev]
+        nce = any(n in ("Recoil_Dark_Photon", "Recoil_Axion") for n in names)
+        meson = next((_p4(t) for t in ev if t[0] in ("Pi0", "eta")), None)
+        n_dp = 0
+        for i, t in enumerate(ev):
+            if t[0] not in ("Axion", "Dark_Photon"):
+                continue
+            state = 1 if t[0] == "Axion" else 2
+            scattered = i + 1 < len(ev) and ev[i + 1][0] == ("Recoil_Dark_Photon", "Recoil_Axion")[state - 1]
+            if nce and not scattered:
+                raise ValueError(f"{path}: {t[0]} without its recoil in an Electron_Scatter event")
+            if not nce and state == 1:
+                continue  # a DP decay signal's axion that hits: not a candidate
+            parent = meson
+            if parent is None:  # brem_axion, Reactor_Production: the candidate (from the origin); brem_dp's
+                # decaying A': not written (its axion starts at the A' decay point)
+                parent = _p4(t) if all(float(x) == 0 for x in t[6:10]) else nan4
+            rows["dm"].append(_p4(t))
+            rows["dm_state"].append(state)
+            rows["dm_origin"].append([float(x) for x in t[6:10]])
+            rows["vertex"].append([float(x) for x in t[10:14]])
+            rows["parent"].append(parent)
+            if nce:
+                rows["recoil_dm"].append(_p4(ev[i + 1]))
+                rows["electron"].append(_p4(ev[i + 2]))
+                continue
+            n_dp += 1
+            prods, hit = [nan4, nan4, nan4], [False] * 3
+            eea = "Decay_Electron" in names or "Decay_Positron" in names
+            for d in ev:
+                if d[0] in ADP_DECAY or d[0] == "Decay_Axion":
+                    k = ADP_DECAY.get(d[0], 2 if eea else 1)
+                    prods[k], hit[k] = _p4(d), True
+            rows["electron"].append(prods[0])
+            rows["lepton2"].append(prods[1])
+            rows["recoil_dm"].append(prods[2])
+            rows["product_hit"].append(hit)
+        if not nce and n_dp != 1:
+            raise ValueError(f"{path}: a DP decay event with {n_dp} decayed Dark_Photon lines")
+    return {k: np.array(v) for k, v in rows.items() if v}
+
+
+def is_adp(path):
+    with open(path) as f:
+        return any(line.startswith(("Recoil_Axion ", "Recoil_Dark_Photon ", "Decay_Axion ")) for line in f)
+
+
 def is_idm(path):
     with open(path) as f:
         return any(line.startswith("Dark_Matter_") for line in f)
 
 
 def extract_any(path):
-    """extract_idm for an Inelastic_Dark_Matter event file, else extract."""
+    """extract_idm for an Inelastic_Dark_Matter event file, extract_adp for an Axion_Dark_Photon one, else
+    extract."""
+    if is_adp(path):
+        return extract_adp(path)
     return extract_idm(path) if is_idm(path) else extract(path)
 
 

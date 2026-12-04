@@ -584,5 +584,88 @@ int main() {
                 }
         }
     }
+    // Axion_Dark_Photon (an object built from the card in BDNMC_V0_ADP_CARD, default
+    // ../gpu/phase0/cards/smoke/adp_pi0_eea.dat; its masses and coupling then set directly): A_to_a_gamma_width on a
+    // mass grid; the meson (pi0, eta) and A' -> e e a amplitudes and d_decay_width_2 on (m12, cos) grids, and
+    // Three_Body_Decay_Gen's branching ratio (its 100 x 100 Riemann sum); Two_to_Two's E4 window, dsigma_a_to_DP and
+    // dsigma_DP_to_a (massless and massive axion) and Axion_DP_electron_Amp on an (s, t) grid
+    {
+        const char *cp = std::getenv("BDNMC_V0_ADP_CARD");
+        std::string card = cp ? cp : "../gpu/phase0/cards/smoke/adp_pi0_eea.dat";
+        std::ifstream ifs(card);
+        if (!ifs.good()) {
+            std::fprintf(stderr, "v0_dump: %s not found, its adp_* entries skipped\n", card.c_str());
+        } else {
+            using namespace std::placeholders;
+            std::streambuf *out = std::cout.rdbuf(nullptr);
+            Parameter par(ifs);
+            Axion_Dark_Photon ad(par);
+            std::cout.rdbuf(out);
+            ad.epsilon = 1e-3, ad.Gagg = 0, ad.Gagpgp = 0;
+            for (double g : {1e-4, 1.5e-5}) {
+                ad.Gagpg = g;
+                for (double ma : {0.0, 0.001, 0.01, 0.04})
+                    for (double mA : {0.0005, 0.005, 0.03, 0.05, 0.1, 0.3})
+                        std::printf("adp_gamma %.17g %.17g %.17g %.17g\n", g, ma, mA, ad.A_to_a_gamma_width(ma, mA));
+            }
+            ad.Gagpg = 1e-4;
+            // three-body: 0 pi0 -> gamma a A', 1 the same with a massless axion, 2 eta -> gamma a A' (a heavier A'),
+            // 3 A' -> e e a
+            struct TB { int amp; double m0, m1, m2, m3; };
+            const TB tbs[] = {{0, MASS_PION_NEUTRAL, 0.0, 0.01, 0.05}, {1, MASS_PION_NEUTRAL, 0.0, 0.0, 0.05},
+                              {2, MASS_ETA, 0.0, 0.01, 0.3}, {3, 0.05, MASS_ELECTRON, MASS_ELECTRON, 0.01}};
+            for (const TB &tb : tbs) {
+                std::function<double(double, double, double, double, double, double)> a6;
+                if (tb.amp <= 1)
+                    a6 = std::bind(&Axion_Dark_Photon::pi0_decay_amplitude2_c, &ad, _1, _2, _3, _4, _5, _6);
+                else if (tb.amp == 2)
+                    a6 = std::bind(&Axion_Dark_Photon::eta_decay_amplitude2_c, &ad, _1, _2, _3, _4, _5, _6);
+                else
+                    a6 = std::bind(&Axion_Dark_Photon::A_to_a_elec_pos_amplitude, &ad, _1, _2, _3, _4, _5, _6);
+                for (int i = 1; i < 24; i++)
+                    for (int j = 0; j <= 8; j++) {
+                        double m12 = tb.m1 + tb.m2 + (tb.m0 - tb.m3 - tb.m1 - tb.m2) * i / 24.0;
+                        double c = -1.0 + 0.25 * j;
+                        double m23s = Three_Body_Decay_Space::Cos_Theta_to_m23s(m12 * m12, c, tb.m0, tb.m1, tb.m2, tb.m3);
+                        std::printf("adp_threebody %d %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", tb.amp,
+                                    tb.m0, tb.m1, tb.m2, tb.m3, m12, c, m23s, a6(m12 * m12, m23s, tb.m0, tb.m1, tb.m2, tb.m3),
+                                    Three_Body_Decay_Space::d_decay_width_2(a6, m12, c, tb.m0, tb.m1, tb.m2, tb.m3));
+                    }
+                Particle mother(tb.m0), d1(tb.m1), d2(tb.m2), d3(tb.m3);
+                mother.width = tb.amp <= 1 ? WIDTH_PION_NEUTRAL : tb.amp == 2 ? WIDTH_ETA : ad.A_width(tb.m3, tb.m0);
+                std::streambuf *o2 = std::cout.rdbuf(nullptr);
+                Three_Body_Decay_Gen gen(mother, d1, d2, d3, std::string("v0"), 0, a6);
+                std::cout.rdbuf(o2);
+                std::printf("adp_br %d %.17g %.17g\n", tb.amp, mother.width, gen.BranchingRatio());
+            }
+            // Two_to_Two: a e -> A' e (dir 0) and A' e -> a e (dir 1), m_A 0.05, m_a 0 and 0.01
+            const double mA = 0.05;
+            for (double ma : {0.0, 0.01})
+                for (int dir = 0; dir < 2; dir++) {
+                    double mi = dir ? mA : ma, mo = dir ? ma : mA;
+                    for (int i = 0; i < 16; i++) {
+                        double E1 = (mi + 0.01) * (1.0 + 0.5 * std::pow(1.9, i));
+                        double lo = two_to_two_scattering::E4min(E1, mi, MASS_ELECTRON, mo, MASS_ELECTRON);
+                        double hi = two_to_two_scattering::E4max(E1, mi, MASS_ELECTRON, mo, MASS_ELECTRON);
+                        std::printf("adp_e4 %.17g %d %.17g %.17g %.17g\n", ma, dir, E1, lo, hi);
+                        if (!(hi > lo))
+                            continue;
+                        for (int j = 0; j <= 6; j++) {
+                            double E4 = lo + (hi - lo) * (0.02 + 0.96 * j / 6.0);
+                            double ds = dir ? ad.dsigma_DP_to_a(E1, E4, mA, MASS_ELECTRON)
+                                            : ad.dsigma_a_to_DP(E1, E4, mA, MASS_ELECTRON);
+                            std::printf("adp_dsigma %.17g %d %.17g %.17g %.17g\n", ma, dir, E1, E4, ds);
+                        }
+                    }
+                }
+            for (int i = 0; i < 12; i++)
+                for (int j = 0; j < 8; j++) {
+                    double s = MASS_ELECTRON * MASS_ELECTRON + 2 * MASS_ELECTRON * 0.05 * std::pow(2.0, i);
+                    double t = -1e-6 * std::pow(5.0, j);
+                    std::printf("adp_amp %.17g %.17g %.17g %.17g\n", s, t, mA, ad.Axion_DP_electron_Amp(s, t, mA,
+                                                                                                     MASS_ELECTRON));
+                }
+        }
+    }
     return 0;
 }

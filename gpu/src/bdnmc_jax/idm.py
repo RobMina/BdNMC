@@ -519,6 +519,9 @@ class TwoToTwo:
     mA: float
     alpha_d: float
     eps: float
+    # Axion_Dark_Photon's Electron_Scatter (kinds ("ax", 0) a -> A', ("ax", 1) A' -> a): (m_A', gagpg); mA is then 0
+    # (photon exchange: the scatter sampler's propagator 1 / t^2)
+    ax: tuple = ()
 
     def window(self, k, E, xp=math):
         """scatmin, scatmax of channel k at incoming energy E."""
@@ -532,7 +535,7 @@ class TwoToTwo:
     def dsigma_rows(self, chan, E1, E4):
         """dsigma of each row's channel `chan` (device): one evaluation with the rows' gathered masses (and A, Z,
         neutron) when the channels share a dsigma family (they do for every signal channel), else per channel."""
-        fams = {k[0] if k[0] in ("e", "coh") else "n" for k in self.kinds}
+        fams = {k[0] if k[0] in ("e", "coh", "ax") else "n" for k in self.kinds}
         a = (self.mA, self.alpha_d, self.eps)
         if len(fams) != 1:
             ds = jnp.zeros_like(E1)
@@ -542,6 +545,9 @@ class TwoToTwo:
         sel = lambda vals: jnp.asarray(vals, E1.dtype)[chan]  # noqa: E731
         m_in, m_out, mt = sel(self.m_in), sel(self.m_out), sel(self.m_target)
         fam = fams.pop()
+        if fam == "ax":
+            from .axion import dsigma_ax
+            return dsigma_ax(E1, E4, jnp.asarray([k[1] for k in self.kinds])[chan], *self.ax)
         if fam == "e":
             return dsigma_e(E1, E4, m_in, m_out, *a)
         if fam == "n":
@@ -562,13 +568,16 @@ class TwoToTwo:
 
     def dsigma_rows_T(self, chan, E1, T):
         """dsigma_rows in the target's kinetic energy T (device, float32): t = -2 m4 T."""
-        fams = {k[0] if k[0] in ("e", "coh") else "n" for k in self.kinds}
+        fams = {k[0] if k[0] in ("e", "coh", "ax") else "n" for k in self.kinds}
         a = (self.mA, self.alpha_d, self.eps)
         sel = lambda vals: jnp.asarray(vals, E1.dtype)[chan]  # noqa: E731
         m_in, m_out, mt = sel(self.m_in), sel(self.m_out), sel(self.m_target)
         if len(fams) != 1:
             raise NotImplementedError("channels of several dsigma families")
         fam = fams.pop()
+        if fam == "ax":
+            from .axion import dsigma_ax
+            return dsigma_ax(E1, -2 * mt * T, jnp.asarray([k[1] for k in self.kinds])[chan], *self.ax, in_t=True)
         if fam == "e":
             return dsigma_e_t(E1, -2 * mt * T, m_in, m_out, *a)
         if fam == "n":
@@ -580,6 +589,9 @@ class TwoToTwo:
     def dsigma(self, k, E1, E4):
         kind = self.kinds[k]
         a = (self.mA, self.alpha_d, self.eps)
+        if kind[0] == "ax":
+            from .axion import dsigma_ax
+            return dsigma_ax(E1, E4, kind[1], *self.ax)
         if kind[0] == "e":
             return dsigma_e(E1, E4, self.m_in[k], self.m_out[k], *a)
         if kind[0] in ("p", "n"):
@@ -590,7 +602,7 @@ class TwoToTwo:
 jax.tree_util.register_dataclass(
     TwoToTwo, data_fields=["sigma", "maxima"],
     meta_fields=["in_state", "m_in", "m_target", "m_out", "density", "kinds", "e_max", "e_lo", "e_hi", "kinetic_cut",
-                 "min_angle", "max_angle", "mA", "alpha_d", "eps"])
+                 "min_angle", "max_angle", "mA", "alpha_d", "eps", "ax"])
 
 
 def _grid(m_in, e_max, res):
@@ -813,7 +825,11 @@ def scatter(tt, lens, key, dm, state, L, live, max_rounds=10_000):
         return (w - c) / (2 * m2) if in_t else (2 * m2 * m2 - (c - w)) / (2 * m2)
 
     mA2 = tt.mA * tt.mA
-    c = jnp.maximum(mA2, 2.0 * t_of(lo_s))  # t is largest at E4 = lo
+    if tt.ax:  # photon exchange (Axion_Dark_Photon): proposals ~ 1 / t^2, c a hair above 0 (t(lo) < 0; a dropped
+        # row's t(lo) = 0 keeps c > 0)
+        c = jnp.maximum(-1e-6 * t_of(lo_s), 1e-30)
+    else:
+        c = jnp.maximum(mA2, 2.0 * t_of(lo_s))  # t is largest at E4 = lo
 
     def dsig(x):
         return tt.dsigma_rows_T(chan, E, x) if in_t else tt.dsigma_rows(chan, E, x)

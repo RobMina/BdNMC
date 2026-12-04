@@ -25,6 +25,8 @@
 # V_SET=scalar the six Dark_Scalar points (v_config_scalar.json), 8e8 (mb) and 4e8 (he).
 # V_SET=idm the nine Inelastic_Dark_Matter points (v_config_idm.json), 1e8 (brem NCE), 2e8 (pi0 electron), 8e8 (mb)
 # and 4e8 (the others) trials each (make_idm_cards.PORT_TRIALS).
+# V_SET=axion the eleven Axion_Dark_Photon points (v_config_axion.json), 8e8 (mb) and 4e8 (he) trials each
+# (make_axion_cards.PORT_TRIALS).
 # V_SET=inelnuc the six Inelastic_Nucleon_Scattering points (v_config_inelnuc.json; V1 only: stock writes no events),
 # 2e9 (mb pi0) and 8e7 (the others).
 set -o pipefail
@@ -92,6 +94,10 @@ case ${V_SET:-pi0} in
     idm) specs="he_idm_pi0_electron:200000000 he_idm_pi0_chain:400000000 he_idm_eta_offshell:400000000
                 he_idm_brem_nucleon:100000000 he_idm_brem_coherent:100000000 he_idm_pi0_dm2decay:400000000
                 he_idm_brem_dm2decay:400000000 mb_idm_pi0_electron:800000000 he_idm_pi0_cut:400000000" ;;
+    axion) specs="he_adp_pi0_electron_m0:400000000 he_adp_pi0_electron_ma:400000000 he_adp_pi0_stable:400000000
+                  he_adp_eta_gamma_a:400000000 he_adp_pi0_gamma_a:400000000 he_adp_pi0_eea:400000000
+                  he_adp_reactor_gamma_a:400000000 he_adp_bremaxion_electron:400000000
+                  he_adp_bremdp_electron:400000000 mb_adp_pi0_gamma_a:800000000 he_adp_pi0_cut:400000000" ;;
     *) echo "unknown V_SET ${V_SET}"; exit 2 ;;
 esac
 for spec in $specs; do

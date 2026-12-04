@@ -360,11 +360,14 @@ def main():
         vp, w = port_v2_sample(res)
         v2p = v2c
         if "variables_dm2_decay" in v2c and "lepton2" in xs_all.files:  # Inelastic_Dark_Matter's DM2_Signal_Decay
-            v2p = v2c | {"variables": v2c["variables_dm2_decay"]}
+            v2p = v2c | {"variables": v2c["variables_dm2_decay"]}  # (and Axion_Dark_Photon's DP decays)
+        if stem in v2c.get("variables_by_point", {}):  # e.g. a point whose stock events have no parent line
+            v2p = v2p | {"variables": v2c["variables_by_point"][stem]}
         hist, tl = v2_tests(vs, vp, w, v2p)
         c = res["candidates"]
         live = c["ang_ok"] & (c["prob"] > 0)
         if "dm_state" in c:  # Inelastic_Dark_Matter: the chi_2 and second-target shares, tail-like pulls
+            # (Axion_Dark_Photon: the A' share)
             tl |= idm_fractions(xs_all, res, live, w, ROOT / "phase0" / "cards" / "ref" / f"{stem}.dat")
         elif "channel_fraction" in v2c:  # Dark_Scalar's mu mu share, a tail-like pull
             tl["channel_fraction"] = channel_fraction(xs_all["lepton_name"], c["decay_channel"][live], w)
