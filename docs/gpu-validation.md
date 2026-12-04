@@ -61,6 +61,11 @@ charged and Delta_to_Gamma variants), and `Inelastic_Nucleon_Scattering` (rate o
   electrons, nucleons or nuclei, or chi_2 -> l l chi_1 in the detector) passes V1 and V2 against stock `bf45d75` on
   G2 in float64 at the first attempt, and in float32 and float32 against float64 after one float32 rewrite of the
   recoil sampler (in the target's kinetic energy) ([below](#inelastic_dark_matter), 2026-12-03).
+- **Axion_Dark_Photon** (meson -> gamma a A', brem of the A' or the axion, `Reactor_Production`; a e -> A' e and
+  A' e -> a e, or the A' decaying to gamma a or e e a in the detector) passes V1 against stock `bf45d75` in float64
+  and float32, V2 in float64, and float32 against float64, after the port took stock's kinetic-energy cut (stock reads
+  an uninitialised bool); float32 fails V2 on one parent histogram (p 4.2e-5), traced to its stock reference
+  ([below](#axion_dark_photon), 2026-12-04).
 - **Not validated yet:** the other signals and other models ([list](#not-validated-yet)).
 - **Event output** (text and HDF5) is tested for format and content ([Unit tests](#unit-tests)); it does not change
   the physics.
@@ -162,6 +167,16 @@ Measured on the reference sets (`phase0/bias_weighted.py`, `phase0/compare_long_
   500 times, and stock throws (exit 134, the message in the run's stderr). Two of the eight
   `he_idm_pi0_dm2decay` weighted replicas ended so; the comparison drops runs that end with that abort and records
   them. The port's decay time (log1p and expm1) is finite there.
+- **`Axion_Dark_Photon`'s electron energy cuts act on the kinetic energy.** Its `Electron_Scatter` never calls
+  `set_kinetic_energy_cut`, so the scatter reads an uninitialised bool, which acted as true in every reference run (no
+  electron below `min_scatter_energy` + m_e at any point), whatever `kinetic_energy_cut` says. The port keeps it
+  (`axion.STOCK_KINETIC_CUT`); with the total-energy cut the window starts 0.5 MeV lower, at the steepest part of the
+  1 / t peak, and the rate is 0.2-0.3 % higher.
+- **`Axion_Dark_Photon` with a massive axion can hang.** `dsigma_a_to_DP` uses a massless axion's s, so it is 0
+  below the massless threshold while the recoil window opens up to m_a^2 / 2 m_e below it; the cross-section table
+  is interpolated linearly, so an axion in that gap can be accepted for a scatter whose accept loop never ends. The
+  probe runs at m_a 10 and 60 MeV (m_A' 50 MeV) stopped writing events within seconds. The V points avoid it
+  (`axion.stock_hang_gap`); the port draws no scatter there.
 - **BMPT's parent sampler has a run-length bias.** It keeps its own running maximum (10,000 burn-in draws), so
   early parents are spread too widely. 5e6-trial weighted runs come out 0.20 ± 0.07 % below an 8.6e7-trial run
   (-0.24, +0.11, -0.27, -0.24 % at the four masses).
@@ -1162,6 +1177,108 @@ chi_2 (m_2) coupled to a dark photon A' (m_A', kinetic mixing `epsilon`, `alpha_
   recoil window, t, angle and the electron, nucleon and coherent dsigma in both directions, from stock's
   `Inelastic_Dark_Matter` with its masses set directly (CI).
 
+### Axion_Dark_Photon
+
+`model Axion_Dark_Photon` (stock `src/Axion_Dark_Photon.cpp`): an axion a (m_a) and a dark photon A' (m_A')
+coupled through the a gamma A' vertex `gagpg`; A' -> gamma a is the A' width.
+
+- **Production**, with stock's generators: `pi0_decay` and `eta_decay` (meson -> gamma a A', stock's three-body
+  generator; the branching ratio is stock's deterministic 100 x 100 Riemann sum, reproduced exactly); `brem_dp` and
+  `brem_axion` (the card's parent distribution with the A' or axion mass, Vnum = POT x `num_per_pot`); and
+  `Reactor_Production` (the same with the A', Vnum = POT).
+- **Signals:** `Electron_Scatter` (a e -> A' e and A' e -> a e, stock's `dsigma_a_to_DP` and `dsigma_DP_to_a`),
+  `DP_gamma_a_Decay` and `DP_e_ep_a_Decay` (the A' decaying inside the detector to gamma a or e+ e- a).
+- **The chain:** with `Electron_Scatter` the produced A' decays in flight to gamma a (c tau ~ 5 cm at the
+  `Electron_Scatter` points); its path ends at the decay point and the decay's axion is a candidate. A scattered
+  axion's recoil A' decays after the scatter, written when its products reach the detector.
+- **Behaviours kept from stock:** the electron energy cuts on the kinetic energy whatever `kinetic_energy_cut` says
+  ([above](#stock-behaviours-that-matter-for-the-comparison)); the massless axion's s and flux in `dsigma_a_to_DP`;
+  a meson's A' inserted into the event a second time when its decay's axion reaches the detector (a second A'
+  candidate); from `brem_dp` the decay photon written when it hits and the A' not a candidate.
+- **Where the port differs:** fixed sampler bars where stock keeps running maxima (its three-body decays start at 0
+  with 1000 burn-in draws); an axion in stock's hang gap
+  ([above](#stock-behaviours-that-matter-for-the-comparison)) draws no scatter.
+- **What the port accepts:** `pi0_decay` with `pi0_sanfordwang` or `bmpt`, `eta_decay` with `k0_sanfordwang` or
+  `bpmt_k0`, `brem_dp`, `brem_axion` and `Reactor_Production` with a parent distribution, stock parent sampler only.
+  Refused (stock gives no signal or fails there): `brem_dp` or `brem_axion` with a DP decay signal,
+  `Reactor_Production` with `Electron_Scatter`, `DP_Signal_Decay`, a card without `gagpg` (stock reads it
+  uninitialised), `DP_e_ep_a_Decay` below m_a + 2 m_e, the envelope sampler, offsets and timing cuts.
+- **float32:** no float32-specific code; the scatter uses the Inelastic_Dark_Matter recoil sampler, which works in
+  the electron's kinetic energy in float32.
+- **Frozen config** `gpu/validation/v_config_axion.json` (`phase0/make_axion_cards.py --freeze`, 2026-12-03, after
+  the stock runs were sized from probe runs, before the first comparison): V1 and V2 criteria copied from
+  `v_config_idm.json`; V2 with the recoil electron as `E_e`, `theta_e`, the scattering (or decaying) DM as `E_chi`,
+  `theta_chi`, and the parent; for `DP_e_ep_a_Decay` the second lepton's energy and the opening angle; the A' share
+  of the scattering DM as a pull (|pull| <= 3). All points have epsilon 1e-3, m_A' 50 MeV, m_a 0 and gagpg 1e-4
+  unless listed; the detector, beam and materials are those of the validated Dark_Photon cards.
+
+| Point | Production, detector | Signal | Differs by |
+|---|---|---|---|
+| `he_adp_pi0_electron_m0` | 120 GeV BMPT pi0, cuboid | `Electron_Scatter` | (the A' decays in flight, the chain's axion scatters) |
+| `he_adp_pi0_electron_ma` | 120 GeV BMPT pi0, cuboid | `Electron_Scatter` | m_a 1 MeV |
+| `he_adp_pi0_stable` | 120 GeV BMPT pi0, cuboid | `Electron_Scatter` | m_A' 5, m_a 6 MeV: a stable A', both the axion and the A' scatter |
+| `he_adp_eta_gamma_a` | 120 GeV BMPT eta, cuboid | `DP_gamma_a_Decay` | m_a 10 MeV, m_A' 0.3 GeV, gagpg 5e-7 |
+| `he_adp_pi0_gamma_a` | 120 GeV BMPT pi0, cuboid | `DP_gamma_a_Decay` | m_a 10 MeV, gagpg 1.5e-5 |
+| `he_adp_pi0_eea` | 120 GeV BMPT pi0, cuboid | `DP_e_ep_a_Decay` | as `he_adp_pi0_gamma_a` |
+| `he_adp_reactor_gamma_a` | 120 GeV BMPT (A' mass), cuboid | `DP_gamma_a_Decay` | `Reactor_Production` |
+| `he_adp_bremaxion_electron` | 120 GeV BMPT (axion mass), cuboid | `Electron_Scatter` | `brem_axion`, m_a 1 MeV |
+| `he_adp_bremdp_electron` | 120 GeV BMPT (A' mass), cuboid | `Electron_Scatter` | `brem_dp`: the A' decays in flight, its photon written, no parent line |
+| `mb_adp_pi0_gamma_a` | 8.9 GeV Sanford-Wang pi0, sphere | `DP_gamma_a_Decay` | gagpg 1e-5 |
+| `he_adp_pi0_cut` | 120 GeV BMPT pi0, cuboid | `Electron_Scatter` | `kinetic_energy_cut true`, scatter energy and angle cuts |
+
+Two points were changed before the freeze, after probe runs hung in stock (m_a 10 and 60 MeV at m_A' 50 MeV, in the
+hang gap): `he_adp_pi0_stable` (was m_a 10 MeV) and `he_adp_bremaxion_electron` (was m_a 10 MeV).
+`make_axion_cards.py` refuses an `Electron_Scatter` point that can hang (`axion.stock_hang_gap`).
+
+- **Port runs:** 4e8 trials per point, 8e8 at 8.9 GeV. **References:** 5e5 unweighted events per point in 4 parts (8
+  at 8.9 GeV) and 8 weighted replicas (4e8 trials, 8e8 at 8.9 GeV), on C1 (stock `bf45d75`, 136 runs of 10-28
+  minutes); 5.4e5 electrons per `Electron_Scatter` point.
+
+| Configuration | Env | Commit | V1: max \|pull\| / mean pull / chi2 p | V2: KS p / min p / max tail pull | Result |
+|---|---|---|---|---|---|
+| float64, first comparison | G2 (V100) | `7306317` | **7.83 / +2.34 / 1.3e-25** | **7.2e-4 / 3.8e-49 / 16.7** | **fail** (total-energy cut) |
+| float32, first comparison | G2 (V100) | `7306317` | **9.05 / +2.91 / 6.5e-33** | **6.9e-5 / 2.9e-41 / 15.8** | **fail** (the same) |
+| float64 | G1 | `1522a62` | 0.90 / -0.04 / 1.00 | 0.041 / 1.2e-4 / 2.30 | **pass** |
+| float32 | G2 (A6000) | `1522a62` | 1.66 / +0.53 / 0.57 | 0.028 / **4.2e-5** / 2.39 | V1 pass; **V2 fails** on one parent histogram |
+| float32 against float64 | G1, G2 | `1522a62` | 1.57 / +0.54 / 0.56 | 0.21 / 9.2e-4 / 2.995 | **pass** |
+| float32, new seeds (diagnostic) | G2 (A6000) | `1522a62` | 1.13 / +0.22 / 0.99 | 0.014 / **7.9e-5** / 2.71 | V1 pass; **V2 fails** on the same histogram |
+
+The `1522a62` rows are analysed by `compare_v.py` at `4a53382` (the share fix below); `compare_precision.py` at
+`1522a62`.
+
+- **float64:** port / stock weighted - 1 within -0.05 % and +0.05 % at every point (largest pull -0.90 at
+  `he_adp_bremaxion_electron`); the A' share at `he_adp_pi0_stable` (stock 1.8e-5, port 1.3e-5) agrees within
+  0.77 sigma.
+- **float32:** within -0.03 % and +0.37 % of stock (largest pulls +1.66 at `he_adp_pi0_electron_m0` and +1.62 at
+  `he_adp_pi0_cut`), and within 1.57 sigma of float64 at every point.
+- **Why the first comparison failed:** the port then cut on the electron's total energy, as the card's
+  `kinetic_energy_cut false` asks; stock's uninitialised bool acts as true
+  ([above](#stock-behaviours-that-matter-for-the-comparison)), so the port's window started 0.5 MeV lower and its
+  rate was 0.19-0.32 % high at the four uncut `Electron_Scatter` points, with an excess of electrons in the theta_e
+  tail (pulls 10-17). The DP decay points and the cut point passed. The port now keeps stock's behaviour
+  (`axion.STOCK_KINETIC_CUT`, `1522a62`).
+- **The float32 V2 fail:** one of 162 histograms is below the frozen 1e-4: `parent_p` (the pi0 momentum) at
+  `he_adp_pi0_electron_ma`, p 4.2e-5 (float64 1.2e-4 at the same seeds, float32 at independent seeds 7.9e-5). The
+  bin pulls alternate in sign with no trend (`validation/v2_bins.py`). Stock's `he_adp_pi0_electron_ma` sample
+  against stock's `he_adp_pi0_electron_m0` sample (m_a 1 MeV against 0, the same parent law) gives `parent_p` p
+  9e-4 (`validation/compare_stock_refs.py`), while the port passes `parent_p` at `he_adp_pi0_electron_m0` (p 0.18,
+  0.24). The stock rows are not independent either: 536,580 rows come from 500,000 parents (7 % of parents give two
+  rows with the same parent; `validation/diagnose_ties.py`), which inflates the parent histograms' chi2 by about
+  1.14. This points to a fluctuation of that stock reference, not the port; it is recorded as a V2 fail.
+- **Deviations from the frozen config**, decided after a comparison and recorded here:
+  - **The kinetic-energy cut** (above), changed after the first comparison (`1522a62`).
+  - **The A' share at a stock count of 0:** at the three points where the A' decays (`he_adp_pi0_electron_m0`,
+    `_ma`, `he_adp_pi0_cut`) stock has 0 of 5.4e5 A' scatters and the port a share of 1.1e-11, which predicts 6e-6
+    stock rows; the binomial variance at stock's own share (0) gave pulls of +6.4 to +7.2. Stock's variance there
+    now takes the port's share (`compare_v.py`, `4a53382`); shares strictly between 0 and 1 are unchanged.
+  - **Unweighted split parts:** `compare_v.py` looked up a point's parts by its full stem; points whose stem has
+    a mass suffix take their base's entry (`1522a62`).
+- **Sampling time** of the 11 points: 2312 s (float64) and 1976 s (float32) on a V100 at `7306317`; 1795 s (float64,
+  A100-SXM4-80GB) and 1592 s (float32, RTX A6000) at `1522a62`.
+- **V0:** Gamma(A' -> gamma a), the meson and A' -> e e a three-body amplitudes and `d_decay_width_2`, the
+  Riemann-sum branching ratios, the recoil windows and both directions' dsigma on a grid, from stock's
+  `Axion_Dark_Photon` (CI; the `adp_*` entries, card `BDNMC_V0_ADP_CARD`).
+
 ### V1 and V2 on a V100
 
 The five V sets rerun unchanged (same points, trials and seeds, frozen configs; commit `51d982f`, float64, stock
@@ -1412,10 +1529,12 @@ the V0 harness, which that job does not have), and the V0 job runs its 23 agains
 - V2 of the parent histograms for `particle_list` (see [above](#particle_list));
 - signal channels other than `NCE_electron`, `NCE_nucleon` and `NCE_nucleon_baryonic` (incoherent and coherent) and
   `Pion_Inelastic` (and its variants), `Inelastic_Nucleon_Scattering` (rate only: stock writes no events), and
-  models other than `Dark_Photon`, `Pseudoscalar_Mediator`, `Dark_Scalar` and `Inelastic_Dark_Matter`
-  (`Axion_Dark_Photon`);
+  models other than `Dark_Photon`, `Pseudoscalar_Mediator`, `Dark_Scalar`, `Inelastic_Dark_Matter` and
+  `Axion_Dark_Photon` (none left in stock `bf45d75`);
 - `Pseudoscalar_Mediator` with signals other than `NCE_electron`, or with a mediator lighter than 2 m_chi (refused);
 - `Dark_Scalar` with the envelope sampler, offsets or timing cuts (refused), or with the corrected mu mu branching
   ratio (`scalar.branching(stock=False)` exists, the pipeline does not use it);
 - `Inelastic_Dark_Matter` with the envelope sampler, offsets, timing cuts, `particle_list` or `V_decay` without
-  `proton_brem` (refused), or with several production channels in one card (not run).
+  `proton_brem` (refused), or with several production channels in one card (not run);
+- `Axion_Dark_Photon` with the envelope sampler, offsets, timing cuts or `particle_list` (refused), with an axion in
+  stock's hang gap (stock does not finish), or with several production channels in one card (not run).

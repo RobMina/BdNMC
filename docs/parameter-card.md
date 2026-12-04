@@ -172,7 +172,8 @@ card values):
 | `NCE_electron` (Dark_Photon) | **total** electron energy: `min_scatter_energy 0.035` keeps kinetic energies above 34.5 MeV, not 35 MeV |
 | `NCE_nucleon*` | nucleon kinetic energy |
 | `Pion_Inelastic*` | pion kinetic energy |
-| Inelastic_Dark_Matter and Axion two-to-two scatters | recoil total energy, or kinetic with `kinetic_energy_cut true` |
+| Inelastic_Dark_Matter two-to-two scatters | recoil total energy, or kinetic with `kinetic_energy_cut true` |
+| Axion_Dark_Photon `Electron_Scatter` | electron kinetic energy whatever `kinetic_energy_cut` says (stock never sets the flag; the uninitialised bool acted as true in every reference run) |
 | Pseudoscalar `NCE_electron` | recoil total energy |
 | `Signal_Decay` (Dark_Photon) | each daughter's total energy; the angle cut is the opening angle |
 | second-generation decays (`SignalDecay_2`) | parent energy |
@@ -397,6 +398,13 @@ through the code by hand, not executed.
       `data/sanfordwang_parameters.dat`.
 14. **`burn_max 0`** with an unweighted run leaves the maximum at 0 and skips the run ("pMax less than tolerance
     limit").
+15. **`Axion_Dark_Photon` with `Electron_Scatter` and a massive axion can hang.** `dsigma_a_to_DP` uses a massless
+    axion's s, so it is 0 below the massless threshold E = ((m_A' + m_e)^2 - m_e^2) / 2 m_e, while the recoil window
+    opens at the massive one (lower by m_a^2 / 2 m_e). The tabulated cross section is interpolated linearly, so an
+    axion just below the massless threshold can be accepted for a scatter, and `scatterevent`'s accept loop then never
+    ends: the run stops writing events and never finishes *(traced: m_a 10 and 60 MeV with m_A' 50 MeV hung; m_a 1
+    MeV did not, as the 35 MeV `min_scatter_energy` closes the window there)*. `axion.stock_hang_gap` in the GPU port
+    says whether a card can reach it.
 
 ## Keys with no effect
 
